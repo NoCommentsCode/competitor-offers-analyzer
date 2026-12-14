@@ -3,7 +3,7 @@ import re
 
 from bs4 import BeautifulSoup, Comment
 
-KEEP_ATTRS = {"alt", "title", "aria-label", "href", "placeholder", "data-offer-id"}
+KEEP_ATTRS = {"alt", "title", "aria-label", "href", "src", "placeholder", "data-offer-id"}
 
 
 def clean_html(html: str, max_chars: int = 5000) -> str:
@@ -11,7 +11,7 @@ def clean_html(html: str, max_chars: int = 5000) -> str:
     for tag in soup(["script", "style", "svg", "path", "noscript", "iframe", "link", "meta"]):
         tag.decompose()
     for tag in soup.select('[data-share], [role="progressbar"], [data-legal-consent]'):
-        tag.decompose()  # шаринг, прогресс-бар, согласие на рассылку — шум
+        tag.decompose()
     for c in soup.find_all(string=lambda t: isinstance(t, Comment)):
         c.extract()
     for tag in soup.find_all(True):
