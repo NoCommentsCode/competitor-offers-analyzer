@@ -44,7 +44,7 @@ JS_COLLECT = """
     for (const el of outer) {
       const text = norm(el.innerText);
       if (!text || window.__cards[text]) continue;
-      window.__cards[text] = { text: text.slice(0, 300), html: el.outerHTML.slice(0, 60000) };
+      window.__cards[text] = { key: text, text: text.slice(0, 300), html: el.outerHTML.slice(0, 60000) };
       added++;
     }
   }

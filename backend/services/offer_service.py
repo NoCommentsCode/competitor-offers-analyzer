@@ -1,7 +1,7 @@
 import hashlib
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.llm.schemas import CompetitorOffer
@@ -25,12 +25,24 @@ async def upsert_offer(
     source_url: str | None = None,
     raw_html: str | None = None,
     extraction_source: str = "popup",
+    match_name: str | None = None,
 ) -> tuple[Offer, bool]:
-    """Создаёт оффер или обновляет существующий. Возвращает (оффер, создан_ли_новый)."""
+    """Создаёт оффер или обновляет существующий.
+    match_name — имя карточки-источника: обогащаем ту же строку, даже если партнёр/URL drifted."""
     content_hash = compute_content_hash(data.offer_name, data.partner_name, data.partner_url)
-    offer = await session.scalar(
-        select(Offer).where(Offer.competitor_id == competitor_id, Offer.content_hash == content_hash)
-    )
+    offer = None
+    if match_name:
+        norm = " ".join(match_name.split()).lower()
+        offer = await session.scalar(
+            select(Offer).where(
+                Offer.competitor_id == competitor_id,
+                func.lower(Offer.offer_name) == norm,
+            )
+        )
+    if offer is None:
+        offer = await session.scalar(
+            select(Offer).where(Offer.competitor_id == competitor_id, Offer.content_hash == content_hash)
+        )
     created = offer is None
     if created:
         offer = Offer(competitor_id=competitor_id, content_hash=content_hash)

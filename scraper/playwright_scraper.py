@@ -15,6 +15,7 @@ from scraper.api_collector import SKIP_HOSTS, pick_best, try_api_mode
 from scraper.card_collector import dump_cards
 from scraper.intro_handler import pass_intro
 from scraper.scroll_handler import scroll_until_all_loaded
+from scraper.popup_handler import crawl_popups
 
 DEBUG_DIR = BASE_DIR / "debug_html"
 VIEWPORT = {"width": 1366, "height": 900}
@@ -27,7 +28,7 @@ def _slug(url: str) -> str:
 
 
 async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bool = True,
-                          force_dom: bool = False) -> dict:
+                          force_dom: bool = False, collect_popups: bool = False, popup_limit: int = 0) -> dict:
     started = time.monotonic()
     out_dir = DEBUG_DIR / _slug(url)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -38,6 +39,7 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
     }
     captured: list[dict] = []
     cards: list[dict] = []
+    popups = []
     api = None
 
     def _save_json(name, data):
@@ -107,6 +109,22 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
                 metrics.update(await scroll_until_all_loaded(page))
                 cards = await dump_cards(page)
                 metrics["cards_found"] = len(cards)
+                popups = []
+                if collect_popups:
+                    popups = await crawl_popups(page, context, cards, limit=popup_limit)
+                    metrics["popups_opened"] = sum(1 for r in popups if r["popup_html"])
+                    metrics["popup_expand_steps"] = sum(r["expand_steps"] for r in popups)
+                    metrics["tab_redirects"] = sum(1 for r in popups if r["tab_url"])
+                    if save_artifacts:
+                        pdir = out_dir / "popups"
+                        pdir.mkdir(exist_ok=True)
+                        for r in popups:
+                            if r["popup_html"]:
+                                (pdir / f"popup_{r['index']:03d}.html").write_text(r["popup_html"], encoding="utf-8")
+                        _save_json("popups.json", [
+                            {k: v for k, v in r.items() if k != "popup_html"} | {"html_len": len(r["popup_html"] or "")}
+                            for r in popups
+                        ])
                 if not force_dom:
                     candidate = await try_api_mode(context, page, captured)
                     if candidate and len(candidate["mapped"]) >= 3:
@@ -143,5 +161,5 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
                 _save_json("metrics.json", metrics)
             await browser.close()
 
-    return {"metrics": metrics, "cards": cards,
+    return {"metrics": metrics, "cards": cards, "popups": popups,
             "api_raw": api["raw"] if api else [], "api_mapped": api["mapped"] if api else []}
