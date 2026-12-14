@@ -1,0 +1,49 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.database import get_session
+from backend.models import Competitor
+from backend.schemas import CompetitorCreate, CompetitorRead, CompetitorUpdate
+from backend.services import competitor_service
+
+router = APIRouter(prefix="/api/competitors", tags=["competitors"])
+
+
+async def _get_or_404(competitor_id: int, session: AsyncSession) -> Competitor:
+    competitor = await competitor_service.get_competitor(session, competitor_id)
+    if competitor is None:
+        raise HTTPException(404, "Конкурент не найден")
+    return competitor
+
+
+@router.get("", response_model=list[CompetitorRead])
+async def list_competitors(session: AsyncSession = Depends(get_session)):
+    return await competitor_service.list_competitors(session)
+
+
+@router.post("", response_model=CompetitorRead, status_code=201)
+async def create_competitor(data: CompetitorCreate, session: AsyncSession = Depends(get_session)):
+    try:
+        return await competitor_service.create_competitor(session, data)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.get("/{competitor_id}", response_model=CompetitorRead)
+async def get_competitor(competitor_id: int, session: AsyncSession = Depends(get_session)):
+    return await _get_or_404(competitor_id, session)
+
+
+@router.patch("/{competitor_id}", response_model=CompetitorRead)
+async def update_competitor(competitor_id: int, data: CompetitorUpdate, session: AsyncSession = Depends(get_session)):
+    competitor = await _get_or_404(competitor_id, session)
+    try:
+        return await competitor_service.update_competitor(session, competitor, data)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.delete("/{competitor_id}", status_code=204)
+async def delete_competitor(competitor_id: int, session: AsyncSession = Depends(get_session)):
+    competitor = await _get_or_404(competitor_id, session)
+    await competitor_service.delete_competitor(session, competitor)
