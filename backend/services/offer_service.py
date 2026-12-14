@@ -36,16 +36,17 @@ async def upsert_offer(
         offer = Offer(competitor_id=competitor_id, content_hash=content_hash)
         session.add(offer)
 
-    # TODO (этап 3): стратегия слияния — не затирать богатые данные более бедным повторным извлечением
-    offer.offer_name = data.offer_name
-    offer.partner_name = data.partner_name
-    offer.description = data.description
-    offer.conditions = data.conditions
-    offer.reward_info = data.reward_info
-    offer.reward_amount = data.reward_amount
-    offer.reward_currency = data.reward_currency
-    offer.category = data.category
-    offer.partner_url = data.partner_url
+    FIELDS = (
+        "offer_name", "partner_name", "description", "conditions", "reward_info",
+        "reward_amount", "reward_currency", "category", "partner_url",
+        "advertiser_name", "advertiser_inn", "erid", "badge", "promo_code", "image_url", "cta_text",
+    )
+    for f in FIELDS:
+        new = getattr(data, f)
+        if new is not None:
+            setattr(offer, f, new)
+        elif created:
+            setattr(offer, f, None)
     offer.extraction_source = extraction_source
     offer.is_active = True
     offer.last_seen_at = datetime.now(timezone.utc)

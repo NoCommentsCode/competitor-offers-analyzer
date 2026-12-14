@@ -29,6 +29,13 @@ class Offer(Base):
     category: Mapped[str | None] = mapped_column(String(200))
     partner_url: Mapped[str | None] = mapped_column(String(2000))
     source_url: Mapped[str | None] = mapped_column(String(2000))
+    advertiser_name: Mapped[str | None] = mapped_column(String(300))   # юрлицо из строки "Реклама. Рекламодатель..."
+    advertiser_inn: Mapped[str | None] = mapped_column(String(12))
+    erid: Mapped[str | None] = mapped_column(String(64), index=True)   # токен креатива — матчинг между конкурентами
+    badge: Mapped[str | None] = mapped_column(String(50))              # ХИТ / НОВИНКА / TOP
+    promo_code: Mapped[str | None] = mapped_column(String(100))
+    image_url: Mapped[str | None] = mapped_column(String(2000))
+    cta_text: Mapped[str | None] = mapped_column(String(100))          # "Получить подарок" / "Перейти"
 
     extraction_source: Mapped[str] = mapped_column(String(20), default="popup")  # popup | card | partner_page
     raw_html: Mapped[str | None] = mapped_column(Text)  # сырой HTML — датасет для отладки промптов

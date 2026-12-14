@@ -44,6 +44,13 @@ class OfferRead(BaseModel):
     reward_currency: str | None
     category: str | None
     partner_url: str | None
+    advertiser_name: str | None
+    advertiser_inn: str | None
+    erid: str | None
+    badge: str | None
+    promo_code: str | None
+    image_url: str | None
+    cta_text: str | None
     source_url: str | None
     extraction_source: str
     is_active: bool

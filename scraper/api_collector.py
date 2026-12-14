@@ -14,6 +14,7 @@ OFFER_KEY_SCORES = {
     "description": 1, "benefits": 1, "conditions": 1, "moreconditions": 1,
     "imageurl": 1, "image": 1, "logo": 1, "companylogourl": 1,
     "cta": 1, "ctatext": 1, "promocode": 1, "erid": 1, "ord": 1, "badge": 1, "brand": 1,
+    "project_name": 2, "shop_url": 1, "logo_url": 1, "button_label": 1, "ord_marker": 1,
 }
 
 
@@ -121,12 +122,16 @@ def _strip_html(s):
 
 
 def map_api_offer(o: dict) -> dict:
-    """Маппинг API-оффера в поля CompetitorOffer. Доп. поля (ord, promoCode, badge...) остаются в сыром JSON."""
     def g(*keys):
         for k in keys:
             if o.get(k) not in (None, "", []):
                 return o[k]
         return None
+
+    title = str(g("title", "name", "offer_name", "offerName") or "").strip()
+    desc = _strip_html(g("description", "subtitle"))
+    if desc == title:
+        desc = None  # у lovi description часто дублирует title — не несёт информации
 
     cond_parts = []
     benefits = g("benefits")
@@ -136,14 +141,39 @@ def map_api_offer(o: dict) -> dict:
         v = _strip_html(g(k))
         if v:
             cond_parts.append(v)
+
+    # рекламодатель: giftclick отдаёт структурированный ord, lovi — текстовую строку erid
+    ord_ = o.get("ord") or {}
+    legal = parse_legal(g("erid", "legalText", "legal_text") if isinstance(g("erid"), str) else None)
+    advertiser = ord_.get("organization") or legal.get("advertiser_name")
+    inn = ord_.get("inn") or legal.get("advertiser_inn")
+    erid = ord_.get("token") or g("ord_marker") or legal.get("erid")
+
+    badge = g("badge")
+    style = o.get("showcase_style") or {}
+    if style.get("label_text"):
+        badge = style["label_text"]
+    elif o.get("is_hit"):
+        badge = badge or "ХИТ"
+
+    images = o.get("images") or {}
     return {
-        "offer_name": str(g("title", "name", "offer_name", "offerName") or "").strip(),
-        "partner_name": g("companyName", "company_name", "partner", "partnerName", "brand", "advertiser"),
-        "description": _strip_html(g("description", "subtitle")),
+        "offer_name": title,
+        "partner_name": g("companyName", "company_name", "project_name", "partner", "partnerName", "brand"),
+        "description": desc,
         "conditions": "\n".join(cond_parts) or None,
         "reward_info": g("reward", "rewardInfo", "reward_info", "bonus"),
-        "category": g("category", "categoryName"),
-        "partner_url": g("partnerUrl", "partner_url", "url", "link"),
+        "reward_amount": None,
+        "reward_currency": None,
+        "category": g("category", "categoryName", "project_type"),
+        "partner_url": g("shop_url", "partnerUrl", "partner_url", "url", "link"),
+        "advertiser_name": advertiser,
+        "advertiser_inn": inn,
+        "erid": erid,
+        "badge": badge,
+        "promo_code": g("promoCode", "promo_code"),
+        "image_url": g("imageUrl", "image_url", "logo_url") or images.get("RECTANGLE"),
+        "cta_text": g("ctaText", "cta_text", "button_label"),
     }
 
 
@@ -167,3 +197,22 @@ async def try_api_mode(context, page, captured: list[dict]) -> dict | None:
             raw.append(o)
             mapped.append(m)
     return {"source_url": best["url"], "pages_fetched": pages, "raw": raw, "mapped": mapped}
+
+
+def parse_legal(text: str | None) -> dict:
+    """'Реклама. ООО «Эдюсон», ИНН 7729779476. erid: 2RanyoLLp12' → advertiser/inn/erid."""
+    out = {}
+    if not isinstance(text, str) or not text:
+        return out
+    m = re.search(r"ИНН[:\s]*(\d{10,12})", text)
+    if m:
+        out["advertiser_inn"] = m.group(1)
+    m = re.search(r"erid[:\s]*([0-9A-Za-z]{8,})", text, re.IGNORECASE)
+    if m:
+        out["erid"] = m.group(1)
+    m = re.search(r"((?:ПАО|АО|ООО|ЗАО|ИП)\s*[«\"„'][^»\"\"'\n]{2,80}[»\"\"'])", text)
+    if not m:
+        m = re.search(r"((?:ПАО|АО|ООО|ЗАО|ИП)\s+[А-ЯЁA-Z][^.!?,;\n]{2,60})", text)
+    if m:
+        out["advertiser_name"] = m.group(1).strip()
+    return out
