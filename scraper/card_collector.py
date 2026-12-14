@@ -1,6 +1,5 @@
-"""Поиск карточек офферов без CSS-конфигов: ищем повторяющиеся структуры
-(одинаковый родитель + одинаковая сигнатура элемента), внутри картинка + текст + CTA.
-Карточки накапливаются в window.__cards на каждом шаге скролла (переживает virtual scroll)."""
+"""Поиск карточек без CSS-конфигов: повторяющиеся структуры + картинка + текст + CTA.
+Фиксы: button-карточки (giftclick), background-image, исключение открытых попапов."""
 from playwright.async_api import Page
 
 JS_COLLECT = """
@@ -11,14 +10,17 @@ JS_COLLECT = """
     const s = getComputedStyle(el);
     return r.width >= 100 && r.height >= 80 && s.display !== 'none' && s.visibility !== 'hidden';
   };
+  const hasImage = el =>
+    el.querySelector('img, picture, svg, [style*="background-image"]') ||
+    getComputedStyle(el).backgroundImage.includes('url(');
   const sig = el => el.tagName + '|' + [...el.classList].sort().join(' ');
-  const cands = [...document.querySelectorAll('div, article, li, section, a')].filter(el => {
+  const cands = [...document.querySelectorAll('div, article, li, section, a, button')].filter(el => {
     if (!vis(el)) return false;
-    if (el.closest('nav, footer, header')) return false;
+    if (el.closest('nav, footer, header, [role="dialog"], [aria-modal="true"]')) return false;
     const t = norm(el.innerText);
     if (t.length < 15 || t.length > 2500) return false;
-    if (!el.querySelector('img, picture, svg')) return false;
-    if (el.tagName !== 'A' && !el.querySelector('a, button, [role="button"]')) return false;
+    if (!hasImage(el)) return false;
+    if (el.tagName !== 'A' && el.tagName !== 'BUTTON' && !el.querySelector('a, button, [role="button"]')) return false;
     return true;
   });
   const groups = new Map();
@@ -54,10 +56,8 @@ JS_DUMP = "() => Object.values(window.__cards || {})"
 
 
 async def collect_step(page: Page) -> dict:
-    """Один проход сбора: найти карточки, добавить новые в window.__cards."""
     return await page.evaluate(JS_COLLECT)
 
 
 async def dump_cards(page: Page) -> list[dict]:
-    """Все накопленные карточки: [{text, html}, ...]."""
     return await page.evaluate(JS_DUMP)
