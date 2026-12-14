@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+env/
+
+# Секреты и локальные настройки
+.env
+.env.*
+!.env.example
+secrets/
+*.pem
+*.key
+
+# БД и данные
+data/
+*.db
+*.sqlite3
+
+# Артефакты отладки скрейпера
+debug_html/
+samples/
+screenshots/
+logs/
+*.log
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Кэши инструментов
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
