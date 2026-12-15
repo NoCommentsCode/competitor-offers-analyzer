@@ -13,7 +13,7 @@ from playwright.async_api import async_playwright
 from backend.config import BASE_DIR
 from scraper.api_collector import SKIP_HOSTS, pick_best, try_api_mode
 from scraper.card_collector import dump_cards
-from scraper.intro_handler import pass_intro
+from scraper.intro_handler import dismiss_intro_overlay, pass_intro
 from scraper.scroll_handler import scroll_until_all_loaded
 from scraper.popup_handler import crawl_popups
 
@@ -106,6 +106,7 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
                 metrics["mode"] = "dom"
                 intro = await pass_intro(page)
                 metrics["intro_clicks"] = intro["intro_clicks"]
+                await dismiss_intro_overlay(page)   # снять колесо/сплэш поверх листинга
                 metrics.update(await scroll_until_all_loaded(page))
                 cards = await dump_cards(page)
                 metrics["cards_found"] = len(cards)

@@ -15,6 +15,8 @@ OFFER_KEY_SCORES = {
     "imageurl": 1, "image": 1, "logo": 1, "companylogourl": 1,
     "cta": 1, "ctatext": 1, "promocode": 1, "erid": 1, "ord": 1, "badge": 1, "brand": 1,
     "project_name": 2, "shop_url": 1, "logo_url": 1, "button_label": 1, "ord_marker": 1,
+    "texts": 2, "site": 2, "legalname": 2, "agreement": 1, "images": 1,
+    "advertisersiteurl": 1, "campaigngroupid": 1, "exchangecjm": 1,
 }
 
 
@@ -121,59 +123,125 @@ def _strip_html(s):
     return re.sub(r"\s+", " ", s).strip() or None
 
 
+def _text(v):
+    """Приводит значение к строке: dict → name/title/legalName, str → strip, иначе None."""
+    if isinstance(v, str):
+        return v.strip() or None
+    if isinstance(v, dict):
+        for k in ("name", "title", "legalName", "label"):
+            if isinstance(v.get(k), str) and v[k].strip():
+                return v[k].strip()
+        return None
+    return None
+
+
 def map_api_offer(o: dict) -> dict:
     def g(*keys):
         for k in keys:
-            if o.get(k) not in (None, "", []):
-                return o[k]
+            v = o.get(k)
+            if v not in (None, "", [], {}):
+                return v
         return None
 
-    title = str(g("title", "name", "offer_name", "offerName") or "").strip()
-    desc = _strip_html(g("description", "subtitle"))
+    texts = o.get("texts") if isinstance(o.get("texts"), dict) else {}
+    site = o.get("site") if isinstance(o.get("site"), dict) else {}
+    imgs = o.get("images") if isinstance(o.get("images"), dict) else {}
+    partner_obj = o.get("partner") if isinstance(o.get("partner"), dict) else {}
+
+    title = (_text(g("title", "name", "offer_name", "offerName"))
+             or _text(texts.get("sale")) or _text(texts.get("short")) or "")
+    partner_name = (_text(g("companyName", "company_name", "project_name", "partnerName", "partner", "brand"))
+                    or _text(site.get("title")) or _text(site.get("domain")))
+
+    desc = _strip_html(g("shortDescription", "description", "subtitle")) or _strip_html(texts.get("short"))
     if desc == title:
-        desc = None  # у lovi description часто дублирует title — не несёт информации
+        desc = None
 
     cond_parts = []
     benefits = g("benefits")
     if isinstance(benefits, list) and benefits:
         cond_parts.append("Преимущества: " + "; ".join(str(b) for b in benefits))
-    for k in ("conditions", "moreConditions", "detailedConditions", "more_conditions", "detailed_conditions"):
+    for k in ("fullDescription", "additionalDescription", "conditions", "moreConditions",
+              "detailedConditions", "more_conditions", "detailed_conditions"):
         v = _strip_html(g(k))
         if v:
             cond_parts.append(v)
+    tc = _strip_html(texts.get("conditions"))          # flocktory
+    if tc:
+        cond_parts.append(tc)
+    agreement = _strip_html(g("agreement"))            # flocktory юр. условия
+    if agreement:
+        cond_parts.append(agreement)
 
-    # рекламодатель: giftclick отдаёт структурированный ord, lovi — текстовую строку erid
     ord_ = o.get("ord") or {}
-    legal = parse_legal(g("erid", "legalText", "legal_text") if isinstance(g("erid"), str) else None)
-    advertiser = ord_.get("organization") or legal.get("advertiser_name")
-    inn = ord_.get("inn") or legal.get("advertiser_inn")
-    erid = ord_.get("token") or g("ord_marker") or legal.get("erid")
+    legal_src = g("erid", "legalText", "legal_text")
+    legal = parse_legal(legal_src if isinstance(legal_src, str) else None) or parse_legal(agreement)
+    advertiser = (_text(ord_.get("organization")) or _text(partner_obj.get("legalName"))
+                  or _text(g("legalName")) or legal.get("advertiser_name"))
+    inn = ord_.get("inn") or partner_obj.get("inn") or legal.get("advertiser_inn")
+    erid_raw = g("erid", "ord_marker")
+    if isinstance(erid_raw, str) and erid_raw.strip() and len(erid_raw.strip()) <= 40 and " " not in erid_raw.strip():
+        erid = erid_raw.strip()                        # flocktory: готовый токен
+    else:
+        erid = ord_.get("token") or legal.get("erid")  # giftclick / dealsy / lovi
 
-    badge = g("badge")
+    badge = _text(g("badge"))
     style = o.get("showcase_style") or {}
     if style.get("label_text"):
         badge = style["label_text"]
-    elif o.get("is_hit"):
+    elif o.get("is_hit") or str(o.get("isBestOffer")).lower() == "true":
         badge = badge or "ХИТ"
 
-    images = o.get("images") or {}
+    category = (_text(g("category", "categoryName", "project_type"))
+                or _text(o.get("tag")) or _text(site.get("category")))
+
+    partner_url = _text(g("shop_url", "partnerUrl", "partner_url", "url", "link"))
+    if not partner_url:
+        links = o.get("targetLinks") or []
+        if isinstance(links, list) and links:
+            partner_url = _text(links[0].get("targetUrl"))
+    if not partner_url:
+        au = _text(g("advertiserSiteUrl"))
+        if au:
+            partner_url = au if au.startswith("http") else "https://" + au
+
+    cta = _text(g("ctaText", "cta_text", "button_label", "ctaButtonText"))
+    if not cta and isinstance(o.get("exchangeCjm"), str):   # flocktory CTA внутри CJM-схемы
+        try:
+            for step in json.loads(o["exchangeCjm"]):
+                for ctl in step.get("controls") or []:
+                    if ctl.get("value"):
+                        cta = _text(ctl["value"])
+                        break
+                if cta:
+                    break
+        except Exception:
+            pass
+
+    reward = _text(g("reward", "rewardInfo", "reward_info", "bonus"))
+    if not reward:
+        ma = _text(texts.get("motivationAmount"))
+        if ma and "не требуется" not in ma.lower():
+            reward = ma
+
     return {
         "offer_name": title,
-        "partner_name": g("companyName", "company_name", "project_name", "partner", "partnerName", "brand"),
+        "partner_name": partner_name,
         "description": desc,
         "conditions": "\n".join(cond_parts) or None,
-        "reward_info": g("reward", "rewardInfo", "reward_info", "bonus"),
+        "reward_info": reward,
         "reward_amount": None,
         "reward_currency": None,
-        "category": g("category", "categoryName", "project_type"),
-        "partner_url": g("shop_url", "partnerUrl", "partner_url", "url", "link"),
+        "category": category,
+        "partner_url": partner_url,
         "advertiser_name": advertiser,
         "advertiser_inn": inn,
         "erid": erid,
         "badge": badge,
-        "promo_code": g("promoCode", "promo_code"),
-        "image_url": g("imageUrl", "image_url", "logo_url") or images.get("RECTANGLE"),
-        "cta_text": g("ctaText", "cta_text", "button_label"),
+        "promo_code": _text(g("promoCode", "promo_code", "promocode")),
+        "image_url": (_text(g("imageUrl", "image_url", "logo_url"))
+                      or imgs.get("RECTANGLE") or _text(imgs.get("logotypeExchange"))),
+        "cta_text": cta,
     }
 
 

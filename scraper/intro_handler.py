@@ -6,10 +6,11 @@ from urllib.parse import urlparse
 from playwright.async_api import Page
 
 from scraper.card_collector import collect_step
+from scraper.popup_handler import close_popup, find_popup
 
 # точное совпадение всего текста кнопки — безопасно, карточки так не называются
-ENTRY_STRONG = r"^(выбрать|выбери|смотреть|смотри|пропустить|перейти|начать|показать|открыть|продолжить)(\s+(сейчас|все|всё|подарки|офферы|каталог|к\s+подаркам|к\s+офферам))?!?$"
-ENTRY_SOFT = r"(выбрать|смотреть|перейти|начать|показать|открыть|пропустить|продолжить|\bstart\b|\bshow\b|\bview\b|\bcontinue\b|\bskip\b)"
+ENTRY_STRONG = r"^(выбрать|выбери|смотреть|смотри|пропустить|перейти|начать|показать|открыть|продолжить|ok|ок|окей|okay|дальше|далее|принять|понятно|got it)(\s+(сейчас|все|всё|подарки|офферы|каталог|к\s+подаркам|к\s+офферам))?!?$"
+ENTRY_SOFT = r"(выбрать|смотреть|перейти|начать|показать|открыть|пропустить|продолжить|\bok\b|\bок\b|дальше|далее|принять|\bstart\b|\bshow\b|\bview\b|\bcontinue\b|\bskip\b)"
 
 JS_CLICK_ENTRY = """
 (pattern) => {
@@ -21,6 +22,7 @@ JS_CLICK_ENTRY = """
     const s = getComputedStyle(el);
     if (r.width < 60 || r.height < 25) continue;
     if (s.display === 'none' || s.visibility === 'hidden' || parseFloat(s.opacity || '1') < 0.5) continue;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
     if (r.bottom < 0 || r.top > innerHeight) continue;
     if (el.closest('nav, footer, [role="dialog"], [aria-modal="true"]')) continue;
     if (el.querySelector('img')) continue;  // карточки с логотипами — не входные кнопки
@@ -66,3 +68,15 @@ async def pass_intro(page: Page, timeout_s: float = 40.0, max_clicks: int = 3) -
                 continue
         await page.wait_for_timeout(800)
     return {"intro_clicks": clicks, "passed": (await collect_step(page))["count"] >= 3}
+
+
+async def dismiss_intro_overlay(page: Page) -> None:
+    """Если поверх листинга висит intro-модалка (колесо/сплэш) — снять её через OK/закрытие."""
+    for _ in range(3):
+        if await find_popup(page) is None:
+            return
+        await page.evaluate(JS_CLICK_ENTRY, ENTRY_STRONG)
+        await page.wait_for_timeout(1200)
+        if await find_popup(page) is None:
+            return
+        await close_popup(page)

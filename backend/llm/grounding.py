@@ -56,6 +56,12 @@ def ground_offer(offer, source_html: str):
     if ct and not _in_button(source_html, ct):
         offer.cta_text = None
         dropped.append("cta_text")
+    pc = offer.promo_code
+    if pc:
+        words = pc.split()
+        if len(pc) > 40 or len(words) > 3 or re.search(r"(срок|действ|год|до\s|\d{2}\.\d{2}\.)", pc, re.I):
+            offer.promo_code = None
+            dropped.append("promo_code")
 
     name = _norm(offer.offer_name or "")
     if name and name not in text:
