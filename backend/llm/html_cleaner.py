@@ -20,5 +20,9 @@ def clean_html(html: str, max_chars: int = 5000) -> str:
         if href.startswith(("javascript:", "#", "/")):
             attrs.pop("href", None)  # внутренние ссылки витрины — не партнёрские
         tag.attrs = attrs
+    for node in soup.find_all(string=re.compile(r"я\s+(соглашаюсь|принимаю)", re.I)):
+        block = node.find_parent(["div", "p", "span"])
+        if block and len(block.get_text()) < 600:
+            block.decompose()  # «Нажимая кнопку… я соглашаюсь/принимаю…» — не описание оффера
     text = re.sub(r"\s+", " ", str(soup)).strip()
     return text[:max_chars]

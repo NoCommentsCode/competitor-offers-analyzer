@@ -1,11 +1,11 @@
-"""Универсальная работа с попапами без CSS-конфигов:
-поиск (role=dialog / z-index+size), раскрытие «Подробнее/Да» до стабильности, закрытие, обход карточек."""
+"""Универсальная работа с попапами без CSS-конфигов."""
 import re
 
 from playwright.async_api import Page
 
 from scraper.tab_handler import click_with_tab_guard
 
+EXPAND_STRONG = re.compile(r"(подробн|развернуть|читать далее|показать всё|показать все|ещё|еще|^да$|show all|expand|details)", re.I)
 EXPAND_RE = re.compile(r"(подробн|показать|услови|ещё|еще|развернуть|читать далее|больше|more|details|show|expand|^да$)", re.I)
 COLLAPSE_RE = re.compile(r"(скрыть|свернуть|collapse|hide|less)", re.I)
 CTA_RE = re.compile(r"(получить|перейти|оформить|купить|отправить|подписаться|забрать|активировать|email|почт|войти|регистрац)", re.I)
@@ -25,6 +25,13 @@ JS_FIND_POPUP = """
 }
 """
 
+JS_HAS_DIALOG = """
+() => [...document.querySelectorAll('[role="dialog"], [aria-modal="true"]')].some(el => {
+  const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
+  return r.width > 200 && r.height > 100 && s.display !== 'none' && s.visibility !== 'hidden';
+})
+"""
+
 JS_FINGERPRINT = """
 (el) => {
   const text = el.innerText || ''; const html = el.innerHTML || '';
@@ -33,18 +40,18 @@ JS_FINGERPRINT = """
 }
 """
 
+# Кандидаты = видимые "листья" с коротким текстом. Не требуем cursor:pointer
+# (у ris триггер — div с hover:cursor-pointer, без hover cursor=auto).
 JS_EXPAND_CANDIDATES = """
 (el) => {
   const out = [];
+  const norm = t => (t || '').trim().replace(/\\s+/g, ' ');
   for (const n of el.querySelectorAll('*')) {
     const r = n.getBoundingClientRect(); const s = getComputedStyle(n);
-    if (r.width < 10 || r.height < 10 || s.display === 'none' || s.visibility === 'hidden') continue;
-    const tag = n.tagName;
-    const clickable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' ||
-      n.getAttribute('role') === 'button' || s.cursor === 'pointer';
-    if (!clickable) continue;
-    const text = (n.innerText || '').trim().replace(/\\s+/g, ' ');
+    if (r.width < 8 || r.height < 8 || s.display === 'none' || s.visibility === 'hidden') continue;
+    const text = norm(n.innerText);
     if (!text || text.length > 40) continue;
+    if ([...n.children].some(c => (c.innerText || '').trim())) continue;  // только лист текста
     out.push({ text });
   }
   return out;
@@ -54,12 +61,19 @@ JS_EXPAND_CANDIDATES = """
 JS_CLICK_BY_TEXT = """
 (el, target) => {
   const norm = t => (t || '').trim().replace(/\\s+/g, ' ');
+  let fallback = null;
   for (const n of el.querySelectorAll('*')) {
-    const s = getComputedStyle(n); const tag = n.tagName;
-    const clickable = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' ||
-      n.getAttribute('role') === 'button' || s.cursor === 'pointer';
-    if (clickable && norm(n.innerText) === target) { n.click(); return true; }
+    const r = n.getBoundingClientRect(); const s = getComputedStyle(n);
+    if (r.width < 8 || r.height < 8 || s.display === 'none' || s.visibility === 'hidden') continue;
+    if (norm(n.innerText) !== target) continue;
+    if ([...n.children].some(c => (c.innerText || '').trim())) continue;
+    const cls = (n.className || '').toString(); const tag = n.tagName;
+    const interactive = tag === 'BUTTON' || tag === 'A' || tag === 'SUMMARY' ||
+      n.getAttribute('role') === 'button' || s.cursor === 'pointer' || /cursor-pointer/.test(cls);
+    if (interactive) { n.click(); return true; }
+    if (!fallback) fallback = n;
   }
+  if (fallback) { fallback.click(); return true; }
   return false;
 }
 """
@@ -98,6 +112,10 @@ async def find_popup(page: Page):
     return handle.as_element()
 
 
+async def _modal_gone(page: Page) -> bool:
+    return not await page.evaluate(JS_HAS_DIALOG)
+
+
 async def wait_popup(page: Page, timeout_ms: int = 5000):
     for _ in range(timeout_ms // 300):
         popup = await find_popup(page)
@@ -108,22 +126,21 @@ async def wait_popup(page: Page, timeout_ms: int = 5000):
 
 
 async def expand_popup(page: Page, popup, max_expand: int = 6) -> int:
-    """Кликаем раскрывающие кнопки, пока fingerprint не стабилизируется. Не трогаем CTA/закрытие/сворачивание."""
     prev = await popup.evaluate(JS_FINGERPRINT)
     history, steps, stagnation = set(), 0, 0
     for _ in range(max_expand):
         popup = await find_popup(page) or popup
         candidates = await popup.evaluate(JS_EXPAND_CANDIDATES)
-        target = None
-        for c in candidates:
-            t = c["text"]
-            if t in history or COLLAPSE_RE.search(t) or CTA_RE.search(t) or CLOSE_RE.search(t):
-                continue
-            if EXPAND_RE.search(t):
-                target = t
-                break
-        if not target:
+        eligible = [c["text"] for c in candidates
+                    if c["text"] not in history
+                    and not COLLAPSE_RE.search(c["text"])
+                    and not CTA_RE.search(c["text"])
+                    and not CLOSE_RE.search(c["text"])
+                    and EXPAND_RE.search(c["text"])]
+        if not eligible:
             break
+        eligible.sort(key=lambda t: 0 if EXPAND_STRONG.search(t) else 1)  # сначала «Подробнее/Да»
+        target = eligible[0]
         history.add(target)
         await popup.evaluate(JS_CLICK_BY_TEXT, target)
         steps += 1
@@ -143,19 +160,18 @@ async def expand_popup(page: Page, popup, max_expand: int = 6) -> int:
 async def close_popup(page: Page) -> bool:
     await page.evaluate(JS_CLICK_CLOSE)
     await page.wait_for_timeout(400)
-    if await find_popup(page) is None:
+    if await _modal_gone(page):
         return True
     await page.keyboard.press("Escape")
     await page.wait_for_timeout(400)
-    if await find_popup(page) is None:
+    if await _modal_gone(page):
         return True
     await page.mouse.click(5, 5)
     await page.wait_for_timeout(400)
-    return await find_popup(page) is None
+    return await _modal_gone(page)
 
 
 async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0) -> list[dict]:
-    """Обход карточек: клик → (вкладка партнёра | попап) → раскрытие → HTML → закрытие."""
     results = []
     subset = cards[:limit] if limit else cards
     for i, card in enumerate(subset, 1):
@@ -165,14 +181,14 @@ async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0) -
         before_url = page.url
         try:
             clicked = await click_with_tab_guard(context, page, JS_CLICK_CARD, key)
-            if clicked:  # оффер увёл на партнёра в новой вкладке
+            if clicked:
                 rec["tab_url"] = clicked
                 rec["error"] = "partner_redirect"
                 results.append(rec)
                 continue
             popup = await wait_popup(page)
             if popup is None:
-                if page.url != before_url:  # навигация в текущей вкладке
+                if page.url != before_url:
                     rec["tab_url"] = page.url
                     rec["error"] = "partner_navigation"
                     await page.go_back(wait_until="domcontentloaded")
