@@ -82,11 +82,11 @@ async def save_popups_llm(url, popups, limit=0):
         print(f"💾 БД (попапы): новых {new}, обновлено {updated}, ошибок {failed}")
 
 
-async def main(urls, headless, save_db, force_dom, llm, popups, limit):
+async def main(urls, headless, save_db, force_dom, llm, popups, limit, remap):
     for url in urls:
         print(f"\n=== {url} ===")
         res = await scrape_showcase(url, headless=headless, force_dom=force_dom,
-                                    collect_popups=popups, popup_limit=limit)
+                                    collect_popups=popups, popup_limit=limit, remap=remap)
         m = res["metrics"]
         summary = {k: m.get(k) for k in (
             "mode", "cards_found", "api_offers_found", "popups_opened", "popup_expand_steps",
@@ -109,6 +109,7 @@ if __name__ == "__main__":
     ap.add_argument("--llm", action="store_true")
     ap.add_argument("--popups", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--remap", action="store_true", help="пересобрать LLM-маппинг API")
     args = ap.parse_args()
     asyncio.run(main(args.urls or DEFAULT_URLS, not args.headed, args.save_db, args.dom,
-                     args.llm, args.popups, args.limit))
+                     args.llm, args.popups, args.limit, args.remap))

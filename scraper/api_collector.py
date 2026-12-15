@@ -3,7 +3,13 @@ giftclick: /api/v1/feeds (все сразу), lovipodarki: /api/offers?offset&li
 ris: возможно /rpc. Детектор универсальный — ищет массивы объектов, похожих на офферы."""
 import json
 import re
-from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit, urlparse
+import asyncio
+
+from backend.config import DATA_DIR
+
+HTML_FIELDS = {"description", "conditions"}
+LEGAL_SUB = {"advertiser_name": "advertiser_name", "advertiser_inn": "advertiser_inn", "erid": "erid"}
 
 SKIP_HOSTS = ("mc.yandex.ru", "google-analytics", "doubleclick", "smartcaptcha",
               "facebook", "top-fwz1.mail.ru", "yandex.ru/metrika")
@@ -135,7 +141,7 @@ def _text(v):
     return None
 
 
-def map_api_offer(o: dict) -> dict:
+def _map_hardcoded(o: dict) -> dict:
     def g(*keys):
         for k in keys:
             v = o.get(k)
@@ -245,7 +251,7 @@ def map_api_offer(o: dict) -> dict:
     }
 
 
-async def try_api_mode(context, page, captured: list[dict]) -> dict | None:
+async def try_api_mode(context, page, captured: list[dict], remap: bool = False) -> dict | None:
     best = pick_best(captured)
     if not best:
         return None
@@ -258,13 +264,21 @@ async def try_api_mode(context, page, captured: list[dict]) -> dict | None:
         extra, pages = expanded
         for o in extra:
             merged[_item_key(o)] = o
-    raw, mapped = [], []
-    for o in merged.values():
-        m = map_api_offer(o)
+    raw = list(merged.values())
+
+    mapping = _load_mapping(page.url)
+    if mapping is None or remap:
+        from backend.llm.api_mapping import infer_api_mapping
+        mapping = await asyncio.to_thread(infer_api_mapping, raw[:3])
+        _save_mapping(page.url, mapping)
+
+    mapped, kept = [], []
+    for o in raw:
+        m = map_api_offer(o, mapping)
         if m["offer_name"]:
-            raw.append(o)
             mapped.append(m)
-    return {"source_url": best["url"], "pages_fetched": pages, "raw": raw, "mapped": mapped}
+            kept.append(o)
+    return {"source_url": best["url"], "pages_fetched": pages, "raw": kept, "mapped": mapped}
 
 
 def parse_legal(text: str | None) -> dict:
@@ -284,3 +298,77 @@ def parse_legal(text: str | None) -> dict:
     if m:
         out["advertiser_name"] = m.group(1).strip()
     return out
+
+
+def _resolve(o, path):
+    cur = o
+    for part in path.split("."):
+        m = re.match(r"([^\[]+)((\[\d+\])*)", part)
+        if not m or not isinstance(cur, dict):
+            return None
+        cur = cur.get(m.group(1))
+        for idx in re.findall(r"\[(\d+)\]", part):
+            if isinstance(cur, list) and int(idx) < len(cur):
+                cur = cur[int(idx)]
+            else:
+                return None
+        if cur is None:
+            return None
+    return cur
+
+
+def apply_mapping(o: dict, mapping: dict) -> dict:
+    out = {}
+    for field, paths in (mapping or {}).items():
+        val = None
+        for p in paths or []:
+            raw = _resolve(o, p)
+            if raw in (None, "", [], {}):
+                continue
+            if field in HTML_FIELDS:
+                v = _strip_html(raw) if isinstance(raw, str) else _text(raw)
+            elif field in LEGAL_SUB:
+                s = raw if isinstance(raw, str) else _text(raw)
+                if field == "erid" and s and len(s) <= 40 and " " not in s:
+                    v = s
+                else:
+                    v = parse_legal(s).get(LEGAL_SUB[field])
+            elif field == "partner_url":
+                if isinstance(raw, list):
+                    raw = raw[0].get("targetUrl") if raw and isinstance(raw[0], dict) else None
+                v = _text(raw)
+                if v and not v.startswith("http"):
+                    v = "https://" + v
+            else:
+                v = _text(raw)
+            if v:
+                val = v
+                break
+        out[field] = val
+    return out
+
+
+def map_api_offer(o: dict, mapping: dict | None = None) -> dict:
+    base = _map_hardcoded(o)
+    if mapping:
+        for k, v in apply_mapping(o, mapping).items():
+            if v:
+                base[k] = v
+    return base
+
+
+def _slug(url: str) -> str:
+    return re.sub(r"[^a-z0-9.-]", "_", (urlparse(url).netloc or url).lower())
+
+
+def _load_mapping(url: str):
+    p = DATA_DIR / "api_mappings" / f"{_slug(url)}.json"
+    if p.exists():
+        return json.loads(p.read_text(encoding="utf-8"))
+    return None
+
+
+def _save_mapping(url: str, mapping: dict):
+    d = DATA_DIR / "api_mappings"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{_slug(url)}.json").write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")

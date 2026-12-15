@@ -27,8 +27,8 @@ def _slug(url: str) -> str:
     return re.sub(r"[^a-z0-9.-]", "_", (urlparse(url).netloc or url).lower())
 
 
-async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bool = True,
-                          force_dom: bool = False, collect_popups: bool = False, popup_limit: int = 0) -> dict:
+async def scrape_showcase(url: str, *, headless=True, save_artifacts=True, force_dom=False,
+                          collect_popups=False, popup_limit=0, remap=False) -> dict:
     started = time.monotonic()
     out_dir = DEBUG_DIR / _slug(url)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -96,7 +96,7 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
                 if pick_best(captured):
                     # дожимаем скроллом API, которые пагинируются при скролле (например, ris /rpc)
                     metrics.update(await scroll_until_all_loaded(page))
-                    candidate = await try_api_mode(context, page, captured)
+                    candidate = await try_api_mode(context, page, captured, remap=remap)
                     if candidate and len(candidate["mapped"]) >= 3:
                         api = candidate
                         metrics["mode"] = "api"
@@ -127,7 +127,7 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
                             for r in popups
                         ])
                 if not force_dom:
-                    candidate = await try_api_mode(context, page, captured)
+                    candidate = await try_api_mode(context, page, captured, remap=remap)
                     if candidate and len(candidate["mapped"]) >= 3:
                         api = candidate
                         metrics["mode"] = "dom+api"
