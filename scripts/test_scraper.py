@@ -10,7 +10,7 @@ from scraper.playwright_scraper import scrape_showcase
 DEFAULT_URLS = ["https://ris.promo/", "https://feed.giftclick.ru/", "https://lovipodarki.ru/"]
 
 
-async def _get_comp(session, url):
+async def get_or_create_competitor(session, url):
     from sqlalchemy import select
     from backend.models import Competitor
     comp = await session.scalar(select(Competitor).where(Competitor.base_url == url))
@@ -28,7 +28,7 @@ async def save_to_db(url, mapped, raw):
     from backend.services.offer_service import upsert_offer
     await init_db()
     async with SessionLocal() as session:
-        comp = await _get_comp(session, url)
+        comp = await get_or_create_competitor(session, url)
         new = updated = 0
         for m, r in zip(mapped, raw):
             _, created = await upsert_offer(session, comp.id, CompetitorOffer(**m),
@@ -45,7 +45,7 @@ async def save_cards_llm(url, cards, limit=0):
     await init_db()
     subset = cards[:limit] if limit else cards
     async with SessionLocal() as session:
-        comp = await _get_comp(session, url)
+        comp = await get_or_create_competitor(session, url)
         new = updated = failed = 0
         t0 = time.monotonic()
         for i, card in enumerate(subset, 1):
@@ -66,7 +66,7 @@ async def save_popups_llm(url, popups, limit=0):
     await init_db()
     subset = [r for r in popups if r["popup_html"]][:limit] if limit else [r for r in popups if r["popup_html"]]
     async with SessionLocal() as session:
-        comp = await _get_comp(session, url)
+        comp = await get_or_create_competitor(session, url)
         new = updated = failed = 0
         t0 = time.monotonic()
         for i, rec in enumerate(subset, 1):

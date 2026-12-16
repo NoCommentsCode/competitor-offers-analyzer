@@ -1,3 +1,6 @@
+import json
+from urllib.parse import urlparse
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -49,3 +52,28 @@ async def update_competitor(session: AsyncSession, competitor: Competitor, data:
 async def delete_competitor(session: AsyncSession, competitor: Competitor) -> None:
     await session.delete(competitor)
     await session.commit()
+
+
+def domain_of(url: str) -> str:
+    host = (urlparse(url).netloc or "").lower().split(":")[0]
+    if host.startswith("www."):
+        host = host[4:]
+    p = host.split(".")
+    return ".".join(p[-2:]) if len(p) >= 2 else host
+
+
+async def get_or_create_competitor(session, url: str) -> Competitor:
+    dom = domain_of(url)
+    comp = await session.scalar(select(Competitor).where(Competitor.domain == dom))
+    if comp is None:
+        comp = Competitor(name=dom, base_url=url, domain=dom, showcase_urls=json.dumps([url]))
+        session.add(comp)
+        await session.commit()
+        await session.refresh(comp)
+    else:
+        urls = json.loads(comp.showcase_urls or "[]")
+        if url not in urls:
+            urls.append(url)
+            comp.showcase_urls = json.dumps(urls)
+            await session.commit()
+    return comp

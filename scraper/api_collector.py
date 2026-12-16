@@ -148,97 +148,28 @@ def _map_hardcoded(o: dict) -> dict:
             if v not in (None, "", [], {}):
                 return v
         return None
-
-    texts = o.get("texts") if isinstance(o.get("texts"), dict) else {}
-    site = o.get("site") if isinstance(o.get("site"), dict) else {}
-    imgs = o.get("images") if isinstance(o.get("images"), dict) else {}
-    partner_obj = o.get("partner") if isinstance(o.get("partner"), dict) else {}
-
-    title = (_text(g("title", "name", "offer_name", "offerName"))
-             or _text(texts.get("sale")) or _text(texts.get("short")) or "")
-    partner_name = (_text(g("companyName", "company_name", "project_name", "partnerName", "partner", "brand"))
-                    or _text(site.get("title")) or _text(site.get("domain")))
-
-    desc = _strip_html(g("shortDescription", "description", "subtitle")) or _strip_html(texts.get("short"))
+    title = _text(g("title", "name", "offer_name", "offerName")) or ""
+    desc = _strip_html(g("description", "subtitle"))
     if desc == title:
         desc = None
-
-    cond_parts = []
-    benefits = g("benefits")
-    if isinstance(benefits, list) and benefits:
-        cond_parts.append("Преимущества: " + "; ".join(str(b) for b in benefits))
-    for k in ("fullDescription", "additionalDescription", "conditions", "moreConditions",
-              "detailedConditions", "more_conditions", "detailed_conditions"):
-        v = _strip_html(g(k))
-        if v:
-            cond_parts.append(v)
-    tc = _strip_html(texts.get("conditions"))          # flocktory
-    if tc:
-        cond_parts.append(tc)
-    agreement = _strip_html(g("agreement"))            # flocktory юр. условия
-    if agreement:
-        cond_parts.append(agreement)
-
     ord_ = o.get("ord") or {}
-    legal_src = g("erid", "legalText", "legal_text")
-    legal = parse_legal(legal_src if isinstance(legal_src, str) else None) or parse_legal(agreement)
-    advertiser = (_text(ord_.get("organization")) or _text(partner_obj.get("legalName"))
-                  or _text(g("legalName")) or legal.get("advertiser_name"))
-    inn = ord_.get("inn") or partner_obj.get("inn") or legal.get("advertiser_inn")
-    erid_raw = g("erid", "ord_marker")
-    if isinstance(erid_raw, str) and erid_raw.strip() and len(erid_raw.strip()) <= 40 and " " not in erid_raw.strip():
-        erid = erid_raw.strip()                        # flocktory: готовый токен
-    else:
-        erid = ord_.get("token") or legal.get("erid")  # giftclick / dealsy / lovi
-
-    badge = _text(g("badge"))
-    style = o.get("showcase_style") or {}
-    if style.get("label_text"):
-        badge = style["label_text"]
-    elif o.get("is_hit") or str(o.get("isBestOffer")).lower() == "true":
-        badge = badge or "ХИТ"
-
-    category = (_text(g("category", "categoryName", "project_type"))
-                or _text(o.get("tag")) or _text(site.get("category")))
-
-    partner_url = _text(g("shop_url", "partnerUrl", "partner_url", "url", "link"))
-    if not partner_url:
-        links = o.get("targetLinks") or []
-        if isinstance(links, list) and links:
-            partner_url = _text(links[0].get("targetUrl"))
-    if not partner_url:
-        au = _text(g("advertiserSiteUrl"))
-        if au:
-            partner_url = au if au.startswith("http") else "https://" + au
-
-    cta = _text(g("ctaText", "cta_text", "button_label", "ctaButtonText"))
-    if not cta:
-        cta = _cjm_cta(o.get("exchangeCjm"))
-
-    reward = _text(g("reward", "rewardInfo", "reward_info", "bonus"))
-    if not reward:
-        ma = _text(texts.get("motivationAmount"))
-        if ma and "не требуется" not in ma.lower():
-            reward = ma
-
+    legal = parse_legal(g("erid", "legalText") if isinstance(g("erid"), str) else None)
     return {
         "offer_name": title,
-        "partner_name": partner_name,
+        "partner_name": _text(g("companyName", "company_name", "partnerName", "partner", "brand")),
         "description": desc,
-        "conditions": "\n".join(cond_parts) or None,
-        "reward_info": reward,
-        "reward_amount": None,
-        "reward_currency": None,
-        "category": category,
-        "partner_url": partner_url,
-        "advertiser_name": advertiser,
-        "advertiser_inn": inn,
-        "erid": erid,
-        "badge": badge,
-        "promo_code": _text(g("promoCode", "promo_code", "promocode")),
-        "image_url": (_text(g("imageUrl", "image_url", "logo_url"))
-                      or imgs.get("RECTANGLE") or _text(imgs.get("logotypeExchange"))),
-        "cta_text": cta,
+        "conditions": _strip_html(g("conditions", "moreConditions")),
+        "reward_info": _text(g("reward", "rewardInfo", "bonus")),
+        "reward_amount": None, "reward_currency": None,
+        "category": _text(g("category", "categoryName")),
+        "partner_url": _text(g("url", "link", "partnerUrl")),
+        "advertiser_name": _text(ord_.get("organization")) or legal.get("advertiser_name"),
+        "advertiser_inn": ord_.get("inn") or legal.get("advertiser_inn"),
+        "erid": ord_.get("token") or legal.get("erid"),
+        "badge": _text(g("badge")),
+        "promo_code": _text(g("promoCode", "promo_code")),
+        "image_url": _text(g("imageUrl", "image_url", "logo_url")),
+        "cta_text": _text(g("ctaText", "cta_text", "button_label")),
     }
 
 
@@ -313,9 +244,9 @@ def parse_legal(text: str | None) -> dict:
     out = {}
     if not isinstance(text, str) or not text:
         return out
-    m = re.search(r"ИНН[:\s]*(\d{10,12})", text)
-    if m:
-        out["advertiser_inn"] = m.group(1)
+    inns = re.findall(r"ИНН[:\s]*(\d{10,12})", text)
+    if len(inns) == 1:
+        out["advertiser_inn"] = inns[0]    # несколько ИНН в тексте — не доверяем ни одному
     m = re.search(r"erid[:\s]*([0-9A-Za-z]{8,})", text, re.IGNORECASE)
     if m:
         out["erid"] = m.group(1)
@@ -344,37 +275,36 @@ def _resolve(o, path):
     return cur
 
 
+def _coerce(field, raw):
+    if raw in (None, "", [], {}):
+        return None
+    if field in HTML_FIELDS:
+        return _strip_html(raw) if isinstance(raw, str) else _text(raw)
+    if field in LEGAL_SUB:
+        s = raw if isinstance(raw, str) else _text(raw)
+        if field == "erid" and s and len(s) <= 40 and " " not in s:
+            return s
+        return parse_legal(s).get(LEGAL_SUB[field])
+    if field == "partner_url":
+        if isinstance(raw, list):
+            raw = raw[0].get("targetUrl") if raw and isinstance(raw[0], dict) else None
+        v = _text(raw)
+        return ("https://" + v) if v and not v.startswith("http") else v
+    if field == "cta_text":
+        if isinstance(raw, str) and raw.lstrip().startswith("["):
+            return _cjm_cta(raw)
+        return _text(raw)
+    return _text(raw)
+
+
 def apply_mapping(o: dict, mapping: dict) -> dict:
     out = {}
     for field, paths in (mapping or {}).items():
         val = None
-        for p in paths or []:
-            v = None
-            raw = _resolve(o, p)
-            if raw in (None, "", [], {}):
-                continue
-            if field == "cta_text" and isinstance(raw, str) and raw.lstrip().startswith("["):
-                v = _cjm_cta(raw)
-                if v:
-                    val = v
-                    break
-                continue
-            if field in HTML_FIELDS:
-                v = _strip_html(raw) if isinstance(raw, str) else _text(raw)
-            elif field in LEGAL_SUB:
-                s = raw if isinstance(raw, str) else _text(raw)
-                if field == "erid" and s and len(s) <= 40 and " " not in s:
-                    v = s
-                else:
-                    v = parse_legal(s).get(LEGAL_SUB[field])
-            elif field == "partner_url":
-                if isinstance(raw, list):
-                    raw = raw[0].get("targetUrl") if raw and isinstance(raw[0], dict) else None
-                v = _text(raw)
-                if v and not v.startswith("http"):
-                    v = "https://" + v
-            else:
-                v = _text(raw)
+        for entry in paths or []:
+            path, _, transform = entry.partition("|")
+            raw = _resolve(o, path)
+            v = _coerce(field, raw) if not transform else _coerce(transform, raw)
             if v:
                 val = v
                 break
@@ -388,6 +318,11 @@ def map_api_offer(o: dict, mapping: dict | None = None) -> dict:
         for k, v in apply_mapping(o, mapping).items():
             if v:
                 base[k] = v
+    if base["reward_info"] and re.fullmatch(r"[\d\s.,]+", base["reward_info"]):
+        base["reward_info"] = None          # «10», «150000» — не вознаграждение
+    if base["cta_text"] and (base["cta_text"].strip().lower() in {"да", "нет", "yes", "no"}
+                             or re.fullmatch(r"[\d\s.,]+", base["cta_text"])):
+        base["cta_text"] = None            # ответ на вопрос — не CTA
     return base
 
 

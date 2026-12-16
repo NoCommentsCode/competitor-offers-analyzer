@@ -24,3 +24,5 @@ class Competitor(Base):
 
     offers: Mapped[list["Offer"]] = relationship(back_populates="competitor", cascade="all, delete-orphan")
     runs: Mapped[list["ScrapeRun"]] = relationship(back_populates="competitor", cascade="all, delete-orphan")
+    domain: Mapped[str | None] = mapped_column(String(200), index=True)
+    showcase_urls: Mapped[str | None] = mapped_column(Text)   # JSON-список URL витрин

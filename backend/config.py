@@ -24,5 +24,7 @@ class Settings(BaseSettings):
     app_port: int = 8000
     debug: bool = True
 
+    own_domain: str = "dealsy.ru"
+
 
 settings = Settings()
