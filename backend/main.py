@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.config import settings
 from backend.database import init_db
-from backend.routers import competitors, offers, scraping
+from backend.routers import analytics, competitors, offers, scraping
 
 
 @asynccontextmanager
@@ -31,6 +31,7 @@ app.add_middleware(
 app.include_router(competitors.router)
 app.include_router(offers.router)
 app.include_router(scraping.router)
+app.include_router(analytics.router)
 
 
 @app.get("/health", tags=["system"])
