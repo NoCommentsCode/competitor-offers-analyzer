@@ -212,17 +212,8 @@ def _map_hardcoded(o: dict) -> dict:
             partner_url = au if au.startswith("http") else "https://" + au
 
     cta = _text(g("ctaText", "cta_text", "button_label", "ctaButtonText"))
-    if not cta and isinstance(o.get("exchangeCjm"), str):   # flocktory CTA внутри CJM-схемы
-        try:
-            for step in json.loads(o["exchangeCjm"]):
-                for ctl in step.get("controls") or []:
-                    if ctl.get("value"):
-                        cta = _text(ctl["value"])
-                        break
-                if cta:
-                    break
-        except Exception:
-            pass
+    if not cta:
+        cta = _cjm_cta(o.get("exchangeCjm"))
 
     reward = _text(g("reward", "rewardInfo", "reward_info", "bonus"))
     if not reward:
@@ -278,6 +269,9 @@ def validate_mapping(mapping: dict, samples: list[dict]) -> tuple[dict, list[str
     if any(v) and sum(1 for x in v if x and (len(x) > 40 or len(x.split()) > 3)) >= max(1, len(samples) // 2):
         cleaned["promo_code"] = []
         dropped.append("promo_code(sentence)")
+    for field, paths in list(cleaned.items()):
+        cleaned[field] = [p for p in paths
+                          if any(_resolve(s, p) not in (None, "", [], {}) for s in samples)]
     return cleaned, dropped
 
 
@@ -360,16 +354,7 @@ def apply_mapping(o: dict, mapping: dict) -> dict:
             if raw in (None, "", [], {}):
                 continue
             if field == "cta_text" and isinstance(raw, str) and raw.lstrip().startswith("["):
-                try:
-                    for step in json.loads(raw):
-                        for ctl in step.get("controls") or []:
-                            if ctl.get("value"):
-                                v = _text(ctl["value"])
-                                break
-                        if v:
-                            break
-                except Exception:
-                    v = None
+                v = _cjm_cta(raw)
                 if v:
                     val = v
                     break
@@ -421,3 +406,20 @@ def _save_mapping(url: str, mapping: dict):
     d = DATA_DIR / "api_mappings"
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{_slug(url)}.json").write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _cjm_cta(raw):
+    """CTA = submit-кнопка из CJM: prefer CTA-глагол, иначе последний control (не ответ на вопрос)."""
+    if not isinstance(raw, str):
+        return None
+    try:
+        steps = json.loads(raw)
+    except Exception:
+        return None
+    vals = [c.get("value") for st in steps for c in (st.get("controls") or []) if c.get("value")]
+    if not vals:
+        return None
+    for v in vals:
+        if re.search(r"(получить|перейти|забрать|оформить|активировать|купить|отправить)", v, re.I):
+            return _text(v)
+    return _text(vals[-1])
