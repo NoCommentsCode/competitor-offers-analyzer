@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_session
@@ -9,13 +9,18 @@ router = APIRouter(prefix="/api/scraping", tags=["scraping"])
 
 
 @router.post("/run/{competitor_id}", response_model=ScrapeRunRead, status_code=201)
-async def start_scraping(competitor_id: int, session: AsyncSession = Depends(get_session)):
-    """ЗАГЛУШКА этапа 1: создаёт запуск со статусом pending.
-    Реальный сбор (Playwright + LLM) подключим на этапах 2–4."""
-    competitor = await competitor_service.get_competitor(session, competitor_id)
-    if competitor is None:
+async def start_scraping(competitor_id: int, background: BackgroundTasks,
+                         popups: bool = False, llm: bool = False, limit: int = 0, remap: bool = False,
+                         session: AsyncSession = Depends(get_session)):
+    comp = await competitor_service.get_competitor(session, competitor_id)
+    if comp is None:
         raise HTTPException(404, "Конкурент не найден")
-    return await scraping_service.create_run(session, competitor_id)
+    run = await scraping_service.create_run(session, competitor_id)
+    run.status = "running"
+    await session.commit()
+    background.add_task(scraping_service.execute_run, run.id, competitor_id,
+                        popups=popups, llm=llm, limit=limit, remap=remap)
+    return run
 
 
 @router.get("/runs", response_model=list[ScrapeRunRead])

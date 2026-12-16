@@ -31,6 +31,7 @@ async def missing_offers(session: AsyncSession, competitor_id: int | None = None
         select(Offer).where(Offer.competitor_id == own.id, Offer.is_active == True)))
     own_erids = {o.erid for o in own_offers if o.erid}
     own_names = [_norm(o.offer_name) for o in own_offers]
+    own_inns = {o.advertiser_inn for o in own_offers if o.advertiser_inn}
 
     q = select(Offer).where(Offer.is_active == True, Offer.competitor_id != own.id)
     if competitor_id:
@@ -40,7 +41,9 @@ async def missing_offers(session: AsyncSession, competitor_id: int | None = None
         if o.erid and o.erid in own_erids:
             continue
         n = _norm(o.offer_name)
-        if n in own_names or any(difflib.SequenceMatcher(None, n, on).ratio() >= threshold for on in own_names):
+        best = max((difflib.SequenceMatcher(None, n, on).ratio() for on in own_names), default=0)
+        same_adv = o.advertiser_inn and o.advertiser_inn in own_inns
+        if best >= threshold or (same_adv and best >= 0.5):
             continue
         by_comp.setdefault(o.competitor_id, []).append(o)
     return by_comp

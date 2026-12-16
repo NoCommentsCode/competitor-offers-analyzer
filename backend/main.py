@@ -2,8 +2,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
-from backend.config import settings
+from backend.config import settings, BASE_DIR
 from backend.database import init_db
 from backend.routers import analytics, competitors, offers, scraping
 
@@ -32,6 +33,8 @@ app.include_router(competitors.router)
 app.include_router(offers.router)
 app.include_router(scraping.router)
 app.include_router(analytics.router)
+
+app.mount("/", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="frontend")
 
 
 @app.get("/health", tags=["system"])

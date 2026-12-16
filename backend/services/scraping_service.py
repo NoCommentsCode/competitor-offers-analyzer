@@ -1,7 +1,12 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models import ScrapeRun
+from datetime import datetime, timezone
+
+from backend.database import SessionLocal
+from backend.models import Competitor, ScrapeRun
+from backend.services import ingest_service
+from scraper.playwright_scraper import scrape_showcase
 
 
 async def create_run(session: AsyncSession, competitor_id: int) -> ScrapeRun:
@@ -19,4 +24,33 @@ async def list_runs(session: AsyncSession, competitor_id: int | None = None, lim
         stmt = stmt.where(ScrapeRun.competitor_id == competitor_id)
     return list(await session.scalars(stmt))
 
-# TODO (этапы 2–4): run_scraping() — Playwright → карточки → попапы → LLM → upsert_offer + метрики
+
+async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=False, limit=0, remap=False):
+    async with SessionLocal() as s:
+        run = await s.get(ScrapeRun, run_id)
+        comp = await s.get(Competitor, competitor_id)
+        try:
+            res = await scrape_showcase(comp.base_url, headless=True, collect_popups=popups,
+                                        popup_limit=limit, remap=remap)
+            m = res["metrics"]
+            new = upd = 0
+            if res["api_mapped"]:
+                n, u = await ingest_service.save_api(comp.base_url, res["api_mapped"], res["api_raw"]); new += n; upd += u
+            if llm and res["cards"] and not res["api_mapped"]:
+                n, u, f = await ingest_service.save_cards(comp.base_url, res["cards"], limit); new += n; upd += u
+            if popups and res["popups"]:
+                n, u, f = await ingest_service.save_popups(comp.base_url, res["popups"], limit); new += n; upd += u
+            run.cards_found = m.get("cards_found", 0)
+            run.popups_opened = m.get("popups_opened") or 0
+            run.tab_redirects = m.get("tab_redirects") or 0
+            run.offers_extracted = m.get("api_offers_found") or m.get("cards_found", 0)
+            run.offers_new, run.offers_updated = new, upd
+            run.errors_count = len(m.get("errors", []))
+            run.error_log = "; ".join(m.get("errors", [])) or None
+            run.status = "success"
+            comp.last_scraped_at = datetime.now(timezone.utc)
+        except Exception as e:
+            run.status = "failed"
+            run.error_log = f"{type(e).__name__}: {e}"
+        run.finished_at = datetime.now(timezone.utc)
+        await s.commit()

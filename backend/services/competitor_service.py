@@ -10,12 +10,10 @@ from backend.schemas import CompetitorCreate, CompetitorUpdate
 
 
 async def create_competitor(session: AsyncSession, data: CompetitorCreate) -> Competitor:
-    competitor = Competitor(
-        name=data.name.strip(),
-        base_url=str(data.base_url),
-        is_active=data.is_active,
-        notes=data.notes,
-    )
+    competitor = Competitor(name=data.name.strip(), base_url=str(data.base_url),
+                            domain=domain_of(str(data.base_url)),
+                            showcase_urls=json.dumps([str(data.base_url)]),
+                            is_active=data.is_active, notes=data.notes)
     session.add(competitor)
     try:
         await session.commit()
