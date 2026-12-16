@@ -24,6 +24,15 @@ async def main():
             if o.partner_url and IMG.search(o.partner_url):
                 o.partner_url = None
                 fixed += 1
+            nm = (o.offer_name or "").strip().lower()
+            if o.promo_code and (o.promo_code.strip().lower() == nm or len(o.promo_code.split()) > 3):
+                o.promo_code = None
+                fixed += 1
+            if o.cta_text and o.cta_text.strip().lower() == nm:
+                o.cta_text = None
+                fixed += 1
+            if o.partner_name and "." in o.partner_name:
+                o.partner_name = re.sub(r"\d+$", "", o.partner_name)
         await s.commit()
 
         groups = {}

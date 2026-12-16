@@ -251,6 +251,36 @@ def _map_hardcoded(o: dict) -> dict:
     }
 
 
+def validate_mapping(mapping: dict, samples: list[dict]) -> tuple[dict, list[str]]:
+    """Отклоняет семантически неверные пути: промокод/CTA/reward = заголовок, промокод-предложение."""
+    cleaned = {k: list(v) for k, v in (mapping or {}).items()}
+    dropped = []
+    if not samples:
+        return cleaned, dropped
+    names = [(map_api_offer(s, {}).get("offer_name") or "").strip().lower() for s in samples]
+
+    def vals(field):
+        return [(apply_mapping(s, {field: cleaned.get(field, [])}).get(field) or "").strip().lower()
+                for s in samples]
+
+    for field in ("promo_code", "cta_text", "reward_info"):
+        v = vals(field)
+        if not any(v):
+            continue
+        same = sum(1 for x, n in zip(v, names) if x and x == n)
+        if field in ("promo_code", "cta_text") and same >= max(1, len(samples) // 2):
+            cleaned[field] = []
+            dropped.append(f"{field}(=title)")
+        elif field == "reward_info" and same == len(samples):
+            cleaned[field] = []
+            dropped.append(f"{field}(=title)")
+    v = vals("promo_code")
+    if any(v) and sum(1 for x in v if x and (len(x) > 40 or len(x.split()) > 3)) >= max(1, len(samples) // 2):
+        cleaned["promo_code"] = []
+        dropped.append("promo_code(sentence)")
+    return cleaned, dropped
+
+
 async def try_api_mode(context, page, captured: list[dict], remap: bool = False) -> dict | None:
     best = pick_best(captured)
     if not best:
@@ -270,6 +300,9 @@ async def try_api_mode(context, page, captured: list[dict], remap: bool = False)
     if mapping is None or remap:
         from backend.llm.api_mapping import infer_api_mapping
         mapping = await asyncio.to_thread(infer_api_mapping, raw[:3])
+        mapping, dropped = validate_mapping(mapping, raw[:5])
+        if dropped:
+            print(f"  🛡️ маппинг отклонён для полей: {', '.join(dropped)}", flush=True)
         _save_mapping(page.url, mapping)
 
     mapped, kept = [], []
@@ -322,8 +355,24 @@ def apply_mapping(o: dict, mapping: dict) -> dict:
     for field, paths in (mapping or {}).items():
         val = None
         for p in paths or []:
+            v = None
             raw = _resolve(o, p)
             if raw in (None, "", [], {}):
+                continue
+            if field == "cta_text" and isinstance(raw, str) and raw.lstrip().startswith("["):
+                try:
+                    for step in json.loads(raw):
+                        for ctl in step.get("controls") or []:
+                            if ctl.get("value"):
+                                v = _text(ctl["value"])
+                                break
+                        if v:
+                            break
+                except Exception:
+                    v = None
+                if v:
+                    val = v
+                    break
                 continue
             if field in HTML_FIELDS:
                 v = _strip_html(raw) if isinstance(raw, str) else _text(raw)
