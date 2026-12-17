@@ -84,19 +84,30 @@ def domain_of(url: str) -> str:
 async def get_or_create_competitor(session, url: str) -> Competitor:
     dom = domain_of(url)
     comp = await session.scalar(select(Competitor).where(Competitor.domain == dom))
+    if comp is None:  # legacy-строки без domain ищем по URL
+        comp = await session.scalar(select(Competitor).where(Competitor.base_url == url))
     if comp is None:
         comp = Competitor(name=dom, base_url=url, domain=dom, showcase_urls=json.dumps([url]))
         session.add(comp)
-        await session.commit()
-        await session.refresh(comp)
-    else:
-        if comp.is_deleted:
-            comp.is_deleted = False
-        urls = json.loads(comp.showcase_urls or "[]")
-        if url not in urls:
-            urls.append(url)
-            comp.showcase_urls = json.dumps(urls)
+        try:
             await session.commit()
+            await session.refresh(comp)
+            return comp
+        except IntegrityError:  # гонка/legacy: кто-то уже держит URL
+            await session.rollback()
+            comp = await session.scalar(select(Competitor).where(Competitor.base_url == url))
+            if comp is None:
+                raise
+    if not comp.domain:
+        comp.domain = dom
+    if comp.is_deleted:
+        comp.is_deleted = False
+    urls = json.loads(comp.showcase_urls or "[]")
+    if url not in urls:
+        urls.append(url)
+    comp.showcase_urls = json.dumps(urls)
+    await session.commit()
+    await session.refresh(comp)
     return comp
 
 

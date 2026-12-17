@@ -100,6 +100,11 @@ async def main(urls, headless, save_db, force_dom, llm, popups, limit, remap):
             await save_popups_llm(url, res["popups"], limit=limit)
 
 
+async def _get_comp(session, url):
+    from backend.services.competitor_service import get_or_create_competitor
+    return await get_or_create_competitor(session, url)
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("urls", nargs="*", default=DEFAULT_URLS)
