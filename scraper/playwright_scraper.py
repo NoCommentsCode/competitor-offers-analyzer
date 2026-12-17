@@ -46,8 +46,11 @@ async def scrape_showcase(url: str, *, headless=True, save_artifacts=True, force
         (out_dir / name).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=headless)
+        browser = await p.chromium.launch(headless=headless,
+                                          args=["--disable-blink-features=AutomationControlled"])
         context = await browser.new_context(viewport=VIEWPORT, user_agent=UA, locale="ru-RU")
+        await context.add_init_script(
+            "Object.defineProperty(navigator,'webdriver',{get:()=>undefined});")
         page = await context.new_page()
 
         def _on_new_page(new_page):

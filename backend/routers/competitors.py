@@ -17,8 +17,8 @@ async def _get_or_404(competitor_id: int, session: AsyncSession) -> Competitor:
 
 
 @router.get("", response_model=list[CompetitorRead])
-async def list_competitors(session: AsyncSession = Depends(get_session)):
-    return await competitor_service.list_competitors(session)
+async def list_competitors(include_deleted: bool = False, session: AsyncSession = Depends(get_session)):
+    return await competitor_service.list_competitors(session, include_deleted)
 
 
 @router.post("", response_model=CompetitorRead, status_code=201)

@@ -13,25 +13,37 @@ document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
 let runs={};
 async function pollRuns(){
   const rs=await api('/api/scraping/runs?limit=100');
-  runs={};rs.forEach(r=>{if(!runs[r.competitor_id]||r.id>runs[r.competitor_id].id)runs[r.competitor_id]=r;});
+  runs={};rs.forEach(r=>{if(!runs[r.competitor_id]||r.id>runs[r.competitor_id].id){
+      runs[r.competitor_id]={...r, error_log:r.error_log||''};
+    }
+  });
   renderCompStatus();
   if(rs.some(r=>r.status==='running'))setTimeout(pollRuns,3000);
 }
 function renderCompStatus(){
   document.querySelectorAll('#comp-table tbody tr').forEach(tr=>{
-    const id=+tr.dataset.id;const r=runs[id];const cell=tr.querySelector('.status');
-    cell.innerHTML=r?`<span class="badge ${r.status}">${r.status}</span>`:'<span class="badge idle">—</span>';
+    const r=runs[+tr.dataset.id];const cell=tr.querySelector('.status');
+    if(!r){cell.innerHTML='<span class="badge idle">—</span>';return;}
+    const tip=r.error_log?` title="${esc(r.error_log)}"`:'';
+    cell.innerHTML=`<span class="badge ${esc(r.status)}"${tip}>${esc(r.status)}</span>`;
   });
 }
 async function loadCompetitors(){
-  const cs=await api('/api/competitors');
-  $('#comp-table tbody').innerHTML=cs.map(c=>`<tr data-id="${c.id}"><td>${c.id}</td><td>${esc(c.name)}</td>
+  const inc=$('#opt-deleted').checked;
+  const cs=await api('/api/competitors?include_deleted='+inc);
+  $('#comp-table tbody').innerHTML=cs.map(c=>`<tr data-id="${c.id}"><td>${c.id}</td><td>${esc(c.name)}${c.is_deleted?' <i>(удалён)</i>':''}</td>
     <td>${esc(c.base_url)}</td><td class="status"></td><td>${c.last_scraped_at?new Date(c.last_scraped_at).toLocaleString():'—'}</td>
-    <td><button onclick="run(${c.id})">Собрать</button> <button class="ghost" onclick="editComp(${c.id})">✎</button>
-    <button class="danger" onclick="delComp(${c.id},'${esc(c.name)}')">🗑</button></td></tr>`).join('');
+    <td>${c.is_deleted
+        ?`<button onclick="restoreComp(${c.id})">Восстановить</button>`
+        :`<button onclick="run(${c.id})">Собрать</button> <button class="ghost" onclick="editComp(${c.id})">✎</button>
+           <button class="danger" onclick="delComp(${c.id},'${esc(c.name)}')">🗑</button>`}</td></tr>`).join('');
   renderCompStatus();
 }
-async function run(id){await api(`/api/scraping/run/${id}?popups=true&llm=true`,{method:'POST'});pollRuns();}
+async function restoreComp(id){await api('/api/competitors/'+id+'/restore',{method:'POST'});loadCompetitors();}
+async function run(id){
+  const headed=$('#opt-headed').checked;
+  await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${headed}`,{method:'POST'});pollRuns();
+}
 async function delComp(id,name){
   if(!confirm(`Скрыть конкурента «${name}» вместе с его офферами? (мягкое удаление, можно восстановить)`))return;
   await api('/api/competitors/'+id,{method:'DELETE'});loadCompetitors();

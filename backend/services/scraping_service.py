@@ -1,6 +1,6 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
+import traceback
 from datetime import datetime, timezone
 
 from backend.database import SessionLocal
@@ -25,12 +25,12 @@ async def list_runs(session: AsyncSession, competitor_id: int | None = None, lim
     return list(await session.scalars(stmt))
 
 
-async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=False, limit=0, remap=False):
+async def execute_run(run_id, competitor_id, *, popups=False, llm=False, limit=0, remap=False, headed=False):
     async with SessionLocal() as s:
         run = await s.get(ScrapeRun, run_id)
         comp = await s.get(Competitor, competitor_id)
         try:
-            res = await scrape_showcase(comp.base_url, headless=True, collect_popups=popups,
+            res = await scrape_showcase(comp.base_url, headless=not headed, collect_popups=popups,
                                         popup_limit=limit, remap=remap)
             m = res["metrics"]
             new = upd = 0
@@ -49,8 +49,8 @@ async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=Fals
             run.error_log = "; ".join(m.get("errors", [])) or None
             run.status = "success"
             comp.last_scraped_at = datetime.now(timezone.utc)
-        except Exception as e:
+        except Exception:
             run.status = "failed"
-            run.error_log = f"{type(e).__name__}: {e}"
+            run.error_log = traceback.format_exc()[-2000:]
         run.finished_at = datetime.now(timezone.utc)
         await s.commit()

@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api/scraping", tags=["scraping"])
 @router.post("/run/{competitor_id}", response_model=ScrapeRunRead, status_code=201)
 async def start_scraping(competitor_id: int, background: BackgroundTasks,
                          popups: bool = False, llm: bool = False, limit: int = 0, remap: bool = False,
-                         session: AsyncSession = Depends(get_session)):
+                         session: AsyncSession = Depends(get_session), headed: bool = False):
     comp = await competitor_service.get_competitor(session, competitor_id)
     if comp is None:
         raise HTTPException(404, "Конкурент не найден")
@@ -26,7 +26,7 @@ async def start_scraping(competitor_id: int, background: BackgroundTasks,
     run.status = "running"
     await session.commit()
     background.add_task(scraping_service.execute_run, run.id, competitor_id,
-                        popups=popups, llm=llm, limit=limit, remap=remap)
+                        popups=popups, llm=llm, limit=limit, remap=remap, headed=headed)
     return run
 
 

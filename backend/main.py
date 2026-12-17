@@ -40,3 +40,11 @@ app.mount("/", StaticFiles(directory=BASE_DIR / "frontend", html=True), name="fr
 @app.get("/health", tags=["system"])
 async def health():
     return {"status": "ok", "model": settings.ollama_model}
+
+
+@app.middleware("http")
+async def no_cache_html(request, call_next):
+    resp = await call_next(request)
+    if request.url.path in ("/", "/index.html"):
+        resp.headers["Cache-Control"] = "no-store"
+    return resp

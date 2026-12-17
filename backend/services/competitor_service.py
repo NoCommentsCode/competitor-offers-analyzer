@@ -69,6 +69,8 @@ async def get_or_create_competitor(session, url: str) -> Competitor:
         await session.commit()
         await session.refresh(comp)
     else:
+        if comp.is_deleted:
+            comp.is_deleted = False
         urls = json.loads(comp.showcase_urls or "[]")
         if url not in urls:
             urls.append(url)
@@ -77,9 +79,11 @@ async def get_or_create_competitor(session, url: str) -> Competitor:
     return comp
 
 
-async def list_competitors(session):
-    return list(await session.scalars(
-        select(Competitor).where(Competitor.is_deleted == False).order_by(Competitor.id)))
+async def list_competitors(session, include_deleted: bool = False):
+    q = select(Competitor).order_by(Competitor.id)
+    if not include_deleted:
+        q = q.where(Competitor.is_deleted == False)
+    return list(await session.scalars(q))
 
 async def delete_competitor(session, competitor):
     competitor.is_deleted = True

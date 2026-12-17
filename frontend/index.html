@@ -5,7 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Competitor Offers Analyzer</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=20261219">
 </head>
 
 <body>
@@ -21,6 +21,10 @@
       <form id="add-comp"><input name="name" placeholder="Название" required>
         <input name="base_url" placeholder="https://…" type="url" required><button>Добавить</button>
       </form>
+      <div class="bar">
+        <label class="chk"><input type="checkbox" id="opt-headed"> видимый браузер (headed)</label>
+        <label class="chk"><input type="checkbox" id="opt-deleted"> показать удалённых</label>
+      </div>
       <table id="comp-table">
         <thead>
           <tr>
@@ -82,7 +86,7 @@
       </div>
     </div>
   </div>
-  <script src="app.js"></script>
+  <script src="app.js?v=20261219"></script>
 </body>
 
 </html>
