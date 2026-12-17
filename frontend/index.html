@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Competitor Offers Analyzer</title>
-<link rel="stylesheet" href="styles.css?v=20261221">
+<link rel="stylesheet" href="styles.css?v=20261222">
 </head>
 <body>
 <div class="bg-glow" aria-hidden="true"></div>
@@ -35,11 +35,12 @@
       <div class="toolbar">
         <label class="chk"><input type="checkbox" id="opt-headed"><span>видимый браузер</span></label>
         <label class="chk"><input type="checkbox" id="opt-deleted"><span>показать удалённых</span></label>
+        <input id="run-limit" type="number" min="0" value="0" title="Лимит офферов за сбор (0 = все)" style="width:110px">
         <button class="btn ghost" data-action="refresh">⟳ Обновить</button>
       </div>
       <div class="table-wrap">
         <table class="grid">
-          <thead><tr><th>ID</th><th>Название</th><th>URL</th><th>Статус</th><th>Последний сбор</th><th class="ta-r">Действия</th></tr></thead>
+          <thead><tr><th>ID</th><th>Название</th><th>URL</th><th>Офферов</th><th>Статус</th><th>Последний сбор</th><th class="ta-r">Действия</th></tr></thead>
           <tbody id="comp-body"></tbody>
         </table>
       </div>
@@ -63,15 +64,12 @@
       </div>
       <div class="bulkbar" id="bulkbar" hidden>
         <span id="bulk-count"></span>
-        <button class="btn ghost" data-action="compare">Сравнить</button>
-        <button class="btn danger" data-action="bulk-hide">Скрыть выбранные</button>
-        <button class="btn ghost" data-action="bulk-clear">Снять выбор</button>
+        <button class="btn info" data-action="compare">Сравнить</button>
+        <button class="btn outline" data-action="bulk-clear">Снять выбор</button>
+        <button class="btn danger bulk-right" data-action="bulk-hide">Скрыть выбранные</button>
       </div>
       <div class="table-wrap">
-        <table class="grid">
-          <thead id="offer-head"></thead>
-          <tbody id="offer-body"></tbody>
-        </table>
+        <table class="grid"><thead id="offer-head"></thead><tbody id="offer-body"></tbody></table>
       </div>
     </div>
   </section>
@@ -132,6 +130,6 @@
 </div>
 
 <div class="toasts" id="toasts"></div>
-<script src="app.js?v=20261221"></script>
+<script src="app.js?v=20261222"></script>
 </body>
 </html>

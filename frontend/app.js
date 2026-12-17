@@ -23,12 +23,14 @@ const PRESETS = {
   legal:['offer_name','advertiser_name','advertiser_inn','erid','promo_code','partner_url'],
 };
 const S = {
-  comp:[], offers:[], runs:{}, summary:[], missing:[], missingName:'',
+  comp:[], offers:[], runs:{}, counts:{}, summary:[], missing:[], missingName:'',
   sel:new Set(), cols:JSON.parse(localStorage.getItem('cols')||'null')||PRESETS.default,
   view:localStorage.getItem('view')||'default', sort:{k:'id',dir:-1},
-  q:'', compFilter:'', deleted:false, drawer:null, drawerTab:'card', editOriginal:null,
-  editCompId:null, undo:null, hadRunning:false,
+  q:'', compFilter:'', drawer:null, drawerTab:'card', editOriginal:null,
+  editCompId:null, undo:null, prevRunning:new Set(),
 };
+const isOwn = c => /dealsy/i.test(c.name||'') || /dealsy/i.test(c.base_url||'');
+const compName = id => (S.comp.find(c=>c.id===id)||{}).name || ('#'+id);
 
 function toast(msg, type='', undo=null){
   const t = document.createElement('div');
@@ -36,18 +38,23 @@ function toast(msg, type='', undo=null){
   t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button class="btn ghost" data-action="undo">Отменить</button>' : '');
   if (undo) S.undo = undo;
   $('#toasts').appendChild(t);
-  setTimeout(() => { t.remove(); if (undo && S.undo === undo) S.undo = null; }, 6000);
+  setTimeout(() => { t.remove(); if (undo && S.undo === undo) S.undo = null; }, 7000);
 }
+function closeCols(){ document.querySelectorAll('details.cols').forEach(d => d.open = false); }
 
 /* ---------- tabs ---------- */
 function setTab(name){
+  closeCols();
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('open', s.id === 'tab-' + name));
   if (name === 'offers') loadOffers();
   if (name === 'analytics') loadSummary();
 }
 
-/* ---------- competitors ---------- */
+async function loadCounts(){
+  const d = await api('/api/offers/counts');
+  S.counts = Object.fromEntries(Object.entries(d).map(([k,v]) => [+k, v]));
+}
 async function loadCompetitors(){
   S.comp = await api('/api/competitors?include_deleted=' + $('#opt-deleted').checked);
   $('#comp-count').textContent = S.comp.length + ' витрин';
@@ -62,19 +69,28 @@ async function loadCompetitors(){
          <button class="icon-btn" data-action="edit-comp" data-id="${c.id}" title="Правка">✎</button>
          <button class="icon-btn" data-action="del-comp" data-id="${c.id}" title="Скрыть">🗑</button>`;
     return `<tr class="reveal" style="animation-delay:${i*40}ms">
-      <td>${c.id}</td><td>${esc(c.name)}${c.is_deleted?' <i class="lock">(удалён)</i>':''}</td>
-      <td>${esc(c.base_url)}</td><td>${status}</td><td>${fmt(c.last_scraped_at)}</td>
+      <td>${c.id}</td><td>${esc(c.name)}${c.is_deleted?' <i class="lock">(удалён)</i>':''}${isOwn(c)?' <span class="badge success">наш</span>':''}</td>
+      <td>${esc(c.base_url)}</td><td>${S.counts[c.id]??0}</td><td>${status}</td><td>${fmt(c.last_scraped_at)}</td>
       <td class="ta-r">${act}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="hint">Пока пусто — добавь витрину выше.</td></tr>';
+  }).join('') || '<tr><td colspan="7" class="hint">Пока пусто — добавь витрину выше.</td></tr>';
 }
 async function pollRuns(){
   const rs = await api('/api/scraping/runs?limit=100');
   S.runs = {}; rs.forEach(r => { if (!S.runs[r.competitor_id] || r.id > S.runs[r.competitor_id].id) S.runs[r.competitor_id] = r; });
-  const any = rs.some(r => r.status === 'running');
-  if (S.hadRunning && !any) { loadCompetitors(); loadOffers(); }
-  S.hadRunning = any;
-  if ($('#tab-competitors').classList.contains('open')) loadCompetitors();
-  if (any) setTimeout(pollRuns, 3000);
+  const finished = rs.filter(r => S.prevRunning.has(r.id) && r.status !== 'running');
+  S.prevRunning = new Set(rs.filter(r => r.status === 'running').map(r => r.id));
+  if (finished.length){
+    await loadCompetitors(); await loadCounts(); await loadOffers();
+    for (const r of finished){
+      if (r.status === 'success')
+        toast(`${compName(r.competitor_id)}: сохранено ${r.offers_new} новых, ${r.offers_updated} обновлено (извлечено ${r.offers_extracted}). В БД: ${S.counts[r.competitor_id]??0}`, 'ok');
+      else
+        toast(`${compName(r.competitor_id)}: сбор упал — ${(r.error_log||'').split('\n').filter(Boolean).pop()||'ошибка'}`, 'danger');
+    }
+  } else if ($('#tab-competitors').classList.contains('open')){
+    loadCompetitors();
+  }
+  if (S.prevRunning.size) setTimeout(pollRuns, 3000);
 }
 
 /* ---------- offers ---------- */
@@ -83,9 +99,9 @@ function renderChooser(){
     `<label class="chk"><input type="checkbox" data-col="${c.k}" ${S.cols.includes(c.k)?'checked':''}><span>${c.l}</span></label>`).join('');
 }
 async function loadOfferFilter(){
-  const cs = await api('/api/competitors');
+  const cs = await api('/api/competitors?include_deleted=true');
   $('#offer-comp').innerHTML = '<option value="">Все конкуренты</option>' +
-    cs.map(c => `<option value="${c.id}" ${S.compFilter==c.id?'selected':''}>${esc(c.name)}</option>`).join('');
+    cs.map(c => `<option value="${c.id}" ${S.compFilter==c.id?'selected':''}>${esc(c.name)}${isOwn(c?'':'')||isOwn(c)?' (наш)':''}</option>`).join('');
 }
 async function loadOffers(){
   const inc = $('#offer-deleted').checked;
@@ -169,13 +185,19 @@ async function openCompModal(id){
 async function openCompare(){
   const ids = [...S.sel];
   if (ids.length < 2) { toast('Выбери 2–3 оффера чекбоксами', 'warn'); return; }
-  const os = await Promise.all(ids.map(id => api('/api/offers/' + id)));
-  const rows = [...FIELDS, {k:'extraction_source',l:'Источник'}, {k:'competitor_id',l:'ID конкурента'}];
-  let h = '<div class="table-wrap"><table class="grid"><thead><tr><th>Поле</th>' +
-    os.map(o => `<th>${esc(o.offer_name)}<br><span class="sub">${esc(o.partner_name||'')}</span></th>`).join('') + '</tr></thead><tbody>';
+  const [os, cs] = await Promise.all([
+    Promise.all(ids.map(id => api('/api/offers/' + id))),
+    api('/api/competitors?include_deleted=true'),
+  ]);
+  const own = id => { const c = cs.find(x=>x.id===id); return c ? isOwn(c) : false; };
+  const cname = id => { const c = cs.find(x=>x.id===id); return c ? c.name : '#'+id; };
+  const rows = [...FIELDS, {k:'extraction_source',l:'Источник'}];
+  let h = '<p class="hint">Зелёная колонка — наш оффер (dealsy), синяя — конкурент. Строки чередуются; жёлтым подсвечены различающиеся значения.</p>';
+  h += '<div class="table-wrap cmp-wrap"><table class="grid cmp"><thead><tr><th>Поле</th>' +
+    os.map(o => `<th class="${own(o.competitor_id)?'our':'theirs'}">${own(o.competitor_id)?'НАШ':'КОНКУРЕНТ'} · ${esc(cname(o.competitor_id))}<br><span class="sub">${esc(o.offer_name)}</span></th>`).join('') + '</tr></thead><tbody>';
   for (const f of rows){
     const vals = os.map(o => String(o[f.k] ?? '')); const diff = new Set(vals).size > 1;
-    h += `<tr><td>${f.l}</td>` + vals.map(v => `<td class="${diff?'diff':''}">${esc(v)}</td>`).join('') + '</tr>';
+    h += `<tr><td>${f.l}</td>` + os.map((o,i) => `<td class="${own(o.competitor_id)?'our':''} ${diff?'diff':''}">${esc(vals[i])}</td>`).join('') + '</tr>';
   }
   $('#compare-body').innerHTML = h + '</tbody></table></div>';
   openModal('#compare-modal');
@@ -208,22 +230,23 @@ async function loadMissing(cid, name){
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
+  if (!e.target.closest('.cols')) closeCols();
   const b = e.target.closest('[data-action]'); if (!b) return;
   const a = b.dataset.action, id = +b.dataset.id;
   try {
     if (a==='tab') setTab(b.dataset.tab);
-    else if (a==='refresh'){ loadCompetitors(); loadOffers(); loadSummary(); }
-    else if (a==='run'){ await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${$('#opt-headed').checked}`,{method:'POST'}); toast('Сбор запущен','ok'); pollRuns(); }
+    else if (a==='refresh'){ await loadCounts(); loadCompetitors(); loadOffers(); loadSummary(); }
+    else if (a==='run'){ const lim=+($('#run-limit').value||0); await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${$('#opt-headed').checked}&limit=${lim}`,{method:'POST'}); toast('Сбор запущен','ok'); pollRuns(); }
     else if (a==='edit-comp') openCompModal(id);
-    else if (a==='del-comp'){ const c=S.comp.find(x=>x.id===id); await api('/api/competitors/'+id,{method:'DELETE'}); toast('Скрыт: '+(c?.name||id),'warn',{type:'comp',ids:[id]}); loadCompetitors(); }
-    else if (a==='restore-comp'){ await api('/api/competitors/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadCompetitors(); }
+    else if (a==='del-comp'){ const c=S.comp.find(x=>x.id===id); await api('/api/competitors/'+id,{method:'DELETE'}); toast('Скрыт: '+(c?.name||id),'warn',{type:'comp',ids:[id]}); loadCompetitors(); loadCounts(); }
+    else if (a==='restore-comp'){ await api('/api/competitors/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadCompetitors(); loadCounts(); }
     else if (a==='save-comp'){ await api('/api/competitors/'+S.editCompId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#m-name').value,base_url:$('#m-url').value,notes:$('#m-notes').value,is_active:$('#m-active').checked})}); closeModals(); loadCompetitors(); toast('Сохранено','ok'); }
     else if (a==='sort'){ const k=b.dataset.k; S.sort = S.sort.k===k ? {k,dir:-S.sort.dir} : {k,dir:1}; loadOffers(); }
     else if (a==='open-offer') openDrawer(id,'card');
     else if (a==='edit-offer') openDrawer(id,'edit');
-    else if (a==='del-offer'){ await api('/api/offers/'+id,{method:'DELETE'}); toast('Оффер скрыт','warn',{type:'offer',ids:[id]}); loadOffers(); }
-    else if (a==='restore-offer'){ await api('/api/offers/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadOffers(); }
-    else if (a==='bulk-hide'){ const ids=[...S.sel]; await Promise.all(ids.map(i=>api('/api/offers/'+i,{method:'DELETE'}))); S.sel.clear(); toast('Скрыто: '+ids.length,'warn',{type:'offer',ids}); loadOffers(); }
+    else if (a==='del-offer'){ await api('/api/offers/'+id,{method:'DELETE'}); toast('Оффер скрыт','warn',{type:'offer',ids:[id]}); loadOffers(); loadCounts(); }
+    else if (a==='restore-offer'){ await api('/api/offers/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadOffers(); loadCounts(); }
+    else if (a==='bulk-hide'){ const ids=[...S.sel]; await Promise.all(ids.map(i=>api('/api/offers/'+i,{method:'DELETE'}))); S.sel.clear(); toast('Скрыто: '+ids.length,'warn',{type:'offer',ids}); loadOffers(); loadCounts(); }
     else if (a==='bulk-clear'){ S.sel.clear(); loadOffers(); }
     else if (a==='compare') openCompare();
     else if (a==='closest'){ const r=await api('/api/analytics/closest?offer_id='+id); S.sel.add(id); S.sel.add(r.offer.id); updateBulk(); toast('Ближайший наш (score '+r.score+'): '+r.offer.offer_name,'ok'); openCompare(); }
@@ -239,7 +262,7 @@ document.addEventListener('click', async e => {
     }
     else if (a==='undo'){ const u=S.undo; if(!u) return; S.undo=null;
       await Promise.all(u.ids.map(i=>api(`/api/${u.type==='comp'?'competitors':'offers'}/${i}/restore`,{method:'POST'})));
-      toast('Отменено','ok'); loadCompetitors(); loadOffers(); }
+      toast('Отменено','ok'); loadCompetitors(); loadOffers(); loadCounts(); }
   } catch (err){ toast('Ошибка: ' + err.message, 'danger'); }
 });
 document.addEventListener('change', e => {
@@ -260,14 +283,14 @@ $('#add-comp').addEventListener('submit', async e => {
   try { await api('/api/competitors',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.get('name'),base_url:f.get('base_url')})}); e.target.reset(); loadCompetitors(); toast('Добавлено','ok'); }
   catch(err){ toast('Ошибка: '+err.message,'danger'); }
 });
-document.addEventListener('keydown', e => { if(e.key==='Escape'){ closeModals(); closeDrawer(); } });
+document.addEventListener('keydown', e => { if(e.key==='Escape'){ closeModals(); closeDrawer(); closeCols(); } });
 document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if(e.target===m) closeModals(); }));
 
 /* ---------- init ---------- */
 $('#offer-view').value = S.view;
 renderChooser();
 loadOfferFilter();
-loadCompetitors();
+loadCounts().then(loadCompetitors);
 loadOffers();
 loadSummary();
 pollRuns();

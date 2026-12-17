@@ -114,3 +114,5 @@ async def get_or_create_competitor(session, url: str) -> Competitor:
 async def restore_competitor(session, competitor):
     competitor.is_deleted = False
     await session.commit()
+    await session.refresh(competitor)
+    return competitor

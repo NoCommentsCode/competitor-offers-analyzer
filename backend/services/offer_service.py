@@ -109,3 +109,5 @@ async def delete_offer(session, offer):
 async def restore_offer(session, offer):
     offer.is_deleted = False
     await session.commit()
+    await session.refresh(offer)
+    return offer
