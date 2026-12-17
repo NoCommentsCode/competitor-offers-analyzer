@@ -1,118 +1,273 @@
-const $=s=>document.querySelector(s);
-const api=(p,o)=>fetch(p,o).then(async r=>{if(!r.ok)throw new Error((await r.json().catch(()=>({}))).detail||r.status);return r.status===204?null:r.json()});
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-function hl(s,q){s=String(s??'');if(!q)return esc(s);const rq=q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
-  return s.split(new RegExp('('+rq+')','ig')).map((p,i)=>i%2?'<mark>'+esc(p)+'</mark>':esc(p)).join('');}
-document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('nav button,.tab').forEach(x=>x.classList.remove('active'));
-  b.classList.add('active');$('#'+b.dataset.tab).classList.add('active');
-  if(b.dataset.tab==='offers')loadOfferFilter();
-  if(b.dataset.tab==='analytics')loadSummary();
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = (p, o) => fetch(p, o).then(async r => {
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.status);
+  return r.status === 204 ? null : r.json();
 });
-// --- конкуренты ---
-let runs={};
-async function pollRuns(){
-  const rs=await api('/api/scraping/runs?limit=100');
-  runs={};rs.forEach(r=>{if(!runs[r.competitor_id]||r.id>runs[r.competitor_id].id){
-      runs[r.competitor_id]={...r, error_log:r.error_log||''};
-    }
-  });
-  renderCompStatus();
-  if(rs.some(r=>r.status==='running'))setTimeout(pollRuns,3000);
-}
-function renderCompStatus(){
-  document.querySelectorAll('#comp-table tbody tr').forEach(tr=>{
-    const r=runs[+tr.dataset.id];const cell=tr.querySelector('.status');
-    if(!r){cell.innerHTML='<span class="badge idle">—</span>';return;}
-    const tip=r.error_log?` title="${esc(r.error_log)}"`:'';
-    cell.innerHTML = r
-      ? `<span class="badge ${r.status}">${r.status}</span>` +
-        (r.status === 'failed' ? `<div class="err">${esc((r.error_log || '').split('\n').filter(Boolean).pop() || '')}</div>` : '')
-      : '<span class="badge idle">—</span>';
-  });
-}
-async function loadCompetitors(){
-  const inc=$('#opt-deleted').checked;
-  const cs=await api('/api/competitors?include_deleted='+inc);
-  $('#comp-table tbody').innerHTML=cs.map(c=>`<tr data-id="${c.id}"><td>${c.id}</td><td>${esc(c.name)}${c.is_deleted?' <i>(удалён)</i>':''}</td>
-    <td>${esc(c.base_url)}</td><td class="status"></td><td>${c.last_scraped_at?new Date(c.last_scraped_at).toLocaleString():'—'}</td>
-    <td>${c.is_deleted
-        ?`<button onclick="restoreComp(${c.id})">Восстановить</button>`
-        :`<button onclick="run(${c.id})">Собрать</button> <button class="ghost" onclick="editComp(${c.id})">✎</button>
-           <button class="danger" onclick="delComp(${c.id},'${esc(c.name)}')">🗑</button>`}</td></tr>`).join('');
-  renderCompStatus();
-}
-async function restoreComp(id){await api('/api/competitors/'+id+'/restore',{method:'POST'});loadCompetitors();}
-async function run(id){
-  const headed=$('#opt-headed').checked;
-  await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${headed}`,{method:'POST'});pollRuns();
-}
-async function delComp(id,name){
-  if(!confirm(`Скрыть конкурента «${name}» вместе с его офферами? (мягкое удаление, можно восстановить)`))return;
-  await api('/api/competitors/'+id,{method:'DELETE'});loadCompetitors();
-}
-let editId=null;
-async function editComp(id){
-  const c=await api('/api/competitors/'+id);editId=id;
-  $('#modal-title').textContent='Конкурент #'+id;
-  $('#modal-body').innerHTML=`<label>Название<input id="m-name" value="${esc(c.name)}"></label>
-    <label>URL<input id="m-url" value="${esc(c.base_url)}"></label>
-    <label>Заметки<input id="m-notes" value="${esc(c.notes||'')}"></label>
-    <label class="chk"><input type="checkbox" id="m-active" ${c.is_active?'checked':''}> активен</label>`;
-  $('#modal').classList.remove('hidden');
-}
-$('#modal-cancel').onclick=()=>$('#modal').classList.add('hidden');
-$('#modal-save').onclick=async()=>{
-  await api('/api/competitors/'+editId,{method:'PATCH',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:$('#m-name').value,base_url:$('#m-url').value,notes:$('#m-notes').value,is_active:$('#m-active').checked})});
-  $('#modal').classList.add('hidden');loadCompetitors();
-};
-$('#add-comp').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);
-  await api('/api/competitors',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:f.get('name'),base_url:f.get('base_url')})});
-  e.target.reset();loadCompetitors();};
-// --- офферы + колонки ---
-const COLS=[
- {k:'offer_name',l:'Оффер',get:o=>o.offer_name},
- {k:'partner_name',l:'Партнёр',get:o=>o.partner_name},
- {k:'category',l:'Категория',get:o=>o.category},
- {k:'reward_info',l:'Вознаграждение',get:o=>o.reward_info},
- {k:'description',l:'Описание',get:o=>o.description},
- {k:'conditions',l:'Условия',get:o=>o.conditions},
- {k:'erid',l:'erid',get:o=>o.erid},
- {k:'extraction_source',l:'Источник',get:o=>o.extraction_source},
+const hl = (s, q) => { s = String(s ?? ''); if (!q) return esc(s);
+  const rq = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return s.split(new RegExp('(' + rq + ')', 'ig')).map((p, i) => i % 2 ? '<mark>' + esc(p) + '</mark>' : esc(p)).join(''); };
+const fmt = d => d ? new Date(d).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
+
+const FIELDS = [
+  {k:'offer_name',l:'Оффер'},{k:'partner_name',l:'Партнёр'},{k:'category',l:'Категория'},
+  {k:'reward_info',l:'Вознаграждение'},{k:'description',l:'Описание'},{k:'conditions',l:'Условия'},
+  {k:'reward_amount',l:'Сумма'},{k:'reward_currency',l:'Валюта'},{k:'partner_url',l:'URL партнёра'},
+  {k:'advertiser_name',l:'Рекламодатель'},{k:'advertiser_inn',l:'ИНН'},{k:'erid',l:'erid'},
+  {k:'badge',l:'Бейдж'},{k:'promo_code',l:'Промокод'},{k:'image_url',l:'Картинка'},{k:'cta_text',l:'CTA'},
 ];
-let selCols=JSON.parse(localStorage.getItem('cols')||'["offer_name","partner_name","category","reward_info","erid","extraction_source"]');
+const COLS = [...FIELDS, {k:'extraction_source',l:'Источник'}];
+const PRESETS = {
+  default:['offer_name','partner_name','category','reward_info','erid','extraction_source'],
+  full:COLS.map(c=>c.k),
+  legal:['offer_name','advertiser_name','advertiser_inn','erid','promo_code','partner_url'],
+};
+const S = {
+  comp:[], offers:[], runs:{}, summary:[], missing:[], missingName:'',
+  sel:new Set(), cols:JSON.parse(localStorage.getItem('cols')||'null')||PRESETS.default,
+  view:localStorage.getItem('view')||'default', sort:{k:'id',dir:-1},
+  q:'', compFilter:'', deleted:false, drawer:null, drawerTab:'card', editOriginal:null,
+  editCompId:null, undo:null, hadRunning:false,
+};
+
+function toast(msg, type='', undo=null){
+  const t = document.createElement('div');
+  t.className = 'toast ' + type;
+  t.innerHTML = `<span>${esc(msg)}</span>` + (undo ? '<button class="btn ghost" data-action="undo">Отменить</button>' : '');
+  if (undo) S.undo = undo;
+  $('#toasts').appendChild(t);
+  setTimeout(() => { t.remove(); if (undo && S.undo === undo) S.undo = null; }, 6000);
+}
+
+/* ---------- tabs ---------- */
+function setTab(name){
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach(s => s.classList.toggle('open', s.id === 'tab-' + name));
+  if (name === 'offers') loadOffers();
+  if (name === 'analytics') loadSummary();
+}
+
+/* ---------- competitors ---------- */
+async function loadCompetitors(){
+  S.comp = await api('/api/competitors?include_deleted=' + $('#opt-deleted').checked);
+  $('#comp-count').textContent = S.comp.length + ' витрин';
+  $('#comp-body').innerHTML = S.comp.map((c, i) => {
+    const r = S.runs[c.id];
+    const status = r ? `<span class="badge ${r.status}">${r.status}</span>` +
+        (r.status === 'failed' ? `<div class="err">${esc((r.error_log||'').split('\n').filter(Boolean).pop()||'')}</div>` : '')
+      : '<span class="badge idle">—</span>';
+    const act = c.is_deleted
+      ? `<button class="btn ok" data-action="restore-comp" data-id="${c.id}">↩ Восстановить</button>`
+      : `<button class="btn primary" data-action="run" data-id="${c.id}">Собрать</button>
+         <button class="icon-btn" data-action="edit-comp" data-id="${c.id}" title="Правка">✎</button>
+         <button class="icon-btn" data-action="del-comp" data-id="${c.id}" title="Скрыть">🗑</button>`;
+    return `<tr class="reveal" style="animation-delay:${i*40}ms">
+      <td>${c.id}</td><td>${esc(c.name)}${c.is_deleted?' <i class="lock">(удалён)</i>':''}</td>
+      <td>${esc(c.base_url)}</td><td>${status}</td><td>${fmt(c.last_scraped_at)}</td>
+      <td class="ta-r">${act}</td></tr>`;
+  }).join('') || '<tr><td colspan="6" class="hint">Пока пусто — добавь витрину выше.</td></tr>';
+}
+async function pollRuns(){
+  const rs = await api('/api/scraping/runs?limit=100');
+  S.runs = {}; rs.forEach(r => { if (!S.runs[r.competitor_id] || r.id > S.runs[r.competitor_id].id) S.runs[r.competitor_id] = r; });
+  const any = rs.some(r => r.status === 'running');
+  if (S.hadRunning && !any) { loadCompetitors(); loadOffers(); }
+  S.hadRunning = any;
+  if ($('#tab-competitors').classList.contains('open')) loadCompetitors();
+  if (any) setTimeout(pollRuns, 3000);
+}
+
+/* ---------- offers ---------- */
 function renderChooser(){
-  $('#col-chooser').innerHTML=COLS.map(c=>`<label class="chk"><input type="checkbox" data-k="${c.k}" ${selCols.includes(c.k)?'checked':''}> ${c.l}</label>`).join('');
-  $('#col-chooser').querySelectorAll('input').forEach(i=>i.onchange=()=>{
-    selCols=[...$('#col-chooser').querySelectorAll('input:checked')].map(x=>x.dataset.k);
-    localStorage.setItem('cols',JSON.stringify(selCols));loadOffers();});
+  $('#col-chooser').innerHTML = COLS.map(c =>
+    `<label class="chk"><input type="checkbox" data-col="${c.k}" ${S.cols.includes(c.k)?'checked':''}><span>${c.l}</span></label>`).join('');
 }
 async function loadOfferFilter(){
-  const cs=await api('/api/competitors');
-  $('#offer-comp').innerHTML='<option value="">Все</option>'+cs.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  renderChooser();loadOffers();
+  const cs = await api('/api/competitors');
+  $('#offer-comp').innerHTML = '<option value="">Все конкуренты</option>' +
+    cs.map(c => `<option value="${c.id}" ${S.compFilter==c.id?'selected':''}>${esc(c.name)}</option>`).join('');
 }
 async function loadOffers(){
-  const cid=$('#offer-comp').value,q=$('#offer-q').value.trim();
-  const os=await api(`/api/offers?limit=200${cid?'&competitor_id='+cid:''}${q?'&q='+encodeURIComponent(q):''}`);
-  const cols=COLS.filter(c=>selCols.includes(c.k));
-  $('#offer-table thead').innerHTML='<tr>'+cols.map(c=>`<th>${c.l}</th>`).join('')+'</tr>';
-  $('#offer-table tbody').innerHTML=os.map(o=>'<tr>'+cols.map(c=>`<td>${hl(c.get(o),q)}</td>`).join('')+'</tr>').join('');
+  const inc = $('#offer-deleted').checked;
+  let os = await api(`/api/offers?limit=200&include_deleted=${inc}${S.compFilter?'&competitor_id='+S.compFilter:''}${S.q?'&q='+encodeURIComponent(S.q):''}`);
+  const {k, dir} = S.sort;
+  os.sort((a,b) => { const x=a[k]??'', y=b[k]??''; return (typeof x==='number'&&typeof y==='number') ? (x-y)*dir : String(x).localeCompare(String(y),'ru')*dir; });
+  S.offers = os;
+  $('#offer-count').textContent = os.length + ' записей';
+  const cols = COLS.filter(c => S.cols.includes(c.k));
+  $('#offer-head').innerHTML = '<tr><th></th>' + cols.map(c =>
+    `<th class="sortable" data-action="sort" data-k="${c.k}">${c.l}${S.sort.k===c.k?(S.sort.dir>0?' ↑':' ↓'):''}</th>`).join('') + '<th class="ta-r"></th></tr>';
+  $('#offer-body').innerHTML = os.map((o,i) => {
+    const cells = cols.map(c => `<td>${hl(o[c.k], S.q)}${(o.manual_fields||[]).includes(c.k)?' <span class="lock">🔒</span>':''}</td>`).join('');
+    const act = o.is_deleted
+      ? `<button class="btn ok" data-action="restore-offer" data-id="${o.id}">↩</button>`
+      : `<button class="icon-btn" data-action="open-offer" data-id="${o.id}" title="Просмотр">👁</button>
+         <button class="icon-btn" data-action="edit-offer" data-id="${o.id}" title="Правка">✎</button>
+         <button class="icon-btn" data-action="del-offer" data-id="${o.id}" title="Скрыть">🗑</button>`;
+    return `<tr class="reveal" style="animation-delay:${Math.min(i,20)*25}ms">
+      <td><input type="checkbox" data-select="${o.id}" ${S.sel.has(o.id)?'checked':''}></td>${cells}<td class="ta-r">${act}</td></tr>`;
+  }).join('') || '<tr><td colspan="20" class="hint">Ничего не найдено.</td></tr>';
+  updateBulk();
 }
-$('#offer-load').onclick=loadOffers;
-// --- аналитика ---
+function updateBulk(){
+  const n = S.sel.size;
+  $('#bulkbar').hidden = n === 0;
+  $('#bulk-count').textContent = 'Выбрано: ' + n;
+  $('#compare-count').textContent = n;
+}
+
+/* ---------- drawer ---------- */
+function offerCard(o){ return `<div class="ow-card">${o.image_url?`<img src="${esc(o.image_url)}" alt="">`:''}<div>
+  ${o.badge?`<span class="badge hit">${esc(o.badge)}</span>`:''}<div class="ow-title">${esc(o.offer_name)}</div>
+  <div class="ow-partner">${esc(o.partner_name||'')}</div>${o.reward_info?`<div class="ow-reward">${esc(o.reward_info)}</div>`:''}
+  <button class="btn ow-cta">${esc(o.cta_text||'Получить')}</button></div></div>`; }
+function offerPopup(o){ return `<div class="ow-popup">${o.image_url?`<img class="ow-cover" src="${esc(o.image_url)}" alt="">`:''}
+  ${o.badge?`<span class="badge hit">${esc(o.badge)}</span>`:''}<h2>${esc(o.offer_name)}</h2>
+  <div class="ow-partner">${esc(o.partner_name||'')}</div>${o.reward_info?`<div class="ow-reward">${esc(o.reward_info)}</div>`:''}
+  ${o.description?`<p>${esc(o.description)}</p>`:''}${o.conditions?`<div class="ow-cond"><b>Условия</b>\n${esc(o.conditions)}</div>`:''}
+  <button class="btn ow-cta">${esc(o.cta_text||'Получить')}</button>
+  <div class="ow-legal">${esc(o.advertiser_name||'')}${o.advertiser_inn?', ИНН '+esc(o.advertiser_inn):''}${o.erid?', erid '+esc(o.erid):''}</div></div>`; }
+function editForm(o){
+  return FIELDS.map(f => {
+    const locked = (o.manual_fields||[]).includes(f.k); const v = o[f.k] ?? '';
+    const inp = (f.k==='description'||f.k==='conditions')
+      ? `<textarea name="${f.k}" rows="3">${esc(v)}</textarea>` : `<input name="${f.k}" value="${esc(v)}">`;
+    return `<label class="edit-row ${locked?'locked':''}"><span>${f.l} ${locked?'🔒':''}
+      ${locked?`<button class="btn ghost" data-action="unlock" data-id="${o.id}" data-f="${f.k}">🔓 снять</button>`:''}</span>${inp}</label>`;
+  }).join('') + `<div class="toolbar"><button class="btn primary" data-action="save-offer" data-id="${o.id}">Сохранить</button></div>
+  <p class="hint">Изменённые поля блокируются (🔒) и не перезаписываются сборщиком.</p>`;
+}
+async function openDrawer(id, tab){
+  S.drawer = await api('/api/offers/' + id); S.editOriginal = {...S.drawer}; S.drawerTab = tab;
+  $('#drawer').classList.add('open'); $('#drawer-scrim').classList.add('open');
+  renderDrawer();
+}
+function renderDrawer(){
+  const o = S.drawer; if (!o) return;
+  const t = S.drawerTab;
+  $('#drawer-body').innerHTML =
+    t==='edit' ? editForm(o) :
+    t==='raw' ? '<pre class="raw">загрузка…</pre>' :
+    t==='popup' ? offerPopup(o) : offerCard(o);
+  if (t==='raw') api('/api/offers/'+o.id+'/html').then(r => { const p=$('#drawer-body pre'); if(p) p.textContent = r.raw_html || '(нет)'; });
+}
+function closeDrawer(){ $('#drawer').classList.remove('open'); $('#drawer-scrim').classList.remove('open'); S.drawer=null; }
+
+/* ---------- modals ---------- */
+function openModal(id){ $(id).classList.add('open'); }
+function closeModals(){ document.querySelectorAll('.modal.open').forEach(m => m.classList.remove('open')); }
+async function openCompModal(id){
+  const c = await api('/api/competitors/' + id); S.editCompId = id;
+  $('#comp-modal-title').textContent = 'Конкурент #' + id;
+  $('#comp-modal-body').innerHTML = `
+    <label class="edit-row"><span>Название</span><input id="m-name" value="${esc(c.name)}"></label>
+    <label class="edit-row"><span>URL</span><input id="m-url" value="${esc(c.base_url)}"></label>
+    <label class="edit-row"><span>Заметки</span><input id="m-notes" value="${esc(c.notes||'')}"></label>
+    <label class="chk"><input type="checkbox" id="m-active" ${c.is_active?'checked':''}><span>активен</span></label>`;
+  openModal('#comp-modal');
+}
+async function openCompare(){
+  const ids = [...S.sel];
+  if (ids.length < 2) { toast('Выбери 2–3 оффера чекбоксами', 'warn'); return; }
+  const os = await Promise.all(ids.map(id => api('/api/offers/' + id)));
+  const rows = [...FIELDS, {k:'extraction_source',l:'Источник'}, {k:'competitor_id',l:'ID конкурента'}];
+  let h = '<div class="table-wrap"><table class="grid"><thead><tr><th>Поле</th>' +
+    os.map(o => `<th>${esc(o.offer_name)}<br><span class="sub">${esc(o.partner_name||'')}</span></th>`).join('') + '</tr></thead><tbody>';
+  for (const f of rows){
+    const vals = os.map(o => String(o[f.k] ?? '')); const diff = new Set(vals).size > 1;
+    h += `<tr><td>${f.l}</td>` + vals.map(v => `<td class="${diff?'diff':''}">${esc(v)}</td>`).join('') + '</tr>';
+  }
+  $('#compare-body').innerHTML = h + '</tbody></table></div>';
+  openModal('#compare-modal');
+}
+
+/* ---------- analytics ---------- */
 async function loadSummary(){
-  const s=await api('/api/analytics/summary');
-  $('#sum-table tbody').innerHTML=s.map(r=>`<tr><td>${esc(r.competitor_name)}</td><td>${r.total_offers}</td>
-    <td>${r.missing_offers}</td><td><button onclick="loadMissing(${r.competitor_id},'${esc(r.competitor_name)}')">Показать</button></td></tr>`).join('');
+  S.summary = await api('/api/analytics/summary');
+  const tot = S.summary.reduce((a,r)=>a+r.total_offers,0);
+  const miss = S.summary.reduce((a,r)=>a+r.missing_offers,0);
+  $('#stat-row').innerHTML = `
+    <div class="stat reveal"><div class="n">${S.summary.length}</div><div class="l">конкурентов</div></div>
+    <div class="stat reveal" style="animation-delay:60ms"><div class="n">${tot}</div><div class="l">офферов у конкурентов</div></div>
+    <div class="stat reveal" style="animation-delay:120ms"><div class="n">${miss}</div><div class="l">нет у нас (оценка)</div></div>
+    <div class="stat reveal" style="animation-delay:180ms"><div class="n">${tot?Math.round(miss/tot*100):0}%</div><div class="l">покрытие рынка</div></div>`;
+  $('#sum-body').innerHTML = S.summary.map(r => `<tr>
+    <td>${esc(r.competitor_name)}</td><td>${r.total_offers}</td><td><span class="badge hit">${r.missing_offers}</span></td>
+    <td class="ta-r"><button class="btn ghost" data-action="load-missing" data-id="${r.competitor_id}" data-name="${esc(r.competitor_name)}">Показать</button></td></tr>`).join('');
 }
-async function loadMissing(cid,name){
-  $('#missing-title').textContent='Нет у нас — '+name;
-  const os=await api('/api/analytics/missing?competitor_id='+cid);
-  $('#missing-table tbody').innerHTML=os.map(o=>`<tr><td>${esc(o.offer_name)}</td><td>${esc(o.partner_name||'')}</td>
-    <td>${esc(o.advertiser_name||'')}</td><td>${esc(o.reward_info||'')}</td></tr>`).join('');
+async function loadMissing(cid, name){
+  S.missingName = name; $('#missing-title').textContent = 'Нет у нас — ' + name;
+  S.missing = await api('/api/analytics/missing?competitor_id=' + cid);
+  $('#missing-body').innerHTML = S.missing.map(o => `<tr>
+    <td><input type="checkbox" data-select="${o.id}" ${S.sel.has(o.id)?'checked':''}></td>
+    <td>${esc(o.offer_name)}</td><td>${esc(o.partner_name||'')}</td><td>${esc(o.advertiser_name||'')}</td>
+    <td>${esc(o.reward_info||'')}</td>
+    <td class="ta-r"><button class="btn ghost" data-action="closest" data-id="${o.id}">≈ наш</button></td></tr>`).join('')
+    || '<tr><td colspan="6" class="hint">Всё покрыто.</td></tr>';
 }
-loadCompetitors();pollRuns();
-$('#opt-deleted').onchange = loadCompetitors;
+
+/* ---------- events ---------- */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-action]'); if (!b) return;
+  const a = b.dataset.action, id = +b.dataset.id;
+  try {
+    if (a==='tab') setTab(b.dataset.tab);
+    else if (a==='refresh'){ loadCompetitors(); loadOffers(); loadSummary(); }
+    else if (a==='run'){ await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${$('#opt-headed').checked}`,{method:'POST'}); toast('Сбор запущен','ok'); pollRuns(); }
+    else if (a==='edit-comp') openCompModal(id);
+    else if (a==='del-comp'){ const c=S.comp.find(x=>x.id===id); await api('/api/competitors/'+id,{method:'DELETE'}); toast('Скрыт: '+(c?.name||id),'warn',{type:'comp',ids:[id]}); loadCompetitors(); }
+    else if (a==='restore-comp'){ await api('/api/competitors/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadCompetitors(); }
+    else if (a==='save-comp'){ await api('/api/competitors/'+S.editCompId,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#m-name').value,base_url:$('#m-url').value,notes:$('#m-notes').value,is_active:$('#m-active').checked})}); closeModals(); loadCompetitors(); toast('Сохранено','ok'); }
+    else if (a==='sort'){ const k=b.dataset.k; S.sort = S.sort.k===k ? {k,dir:-S.sort.dir} : {k,dir:1}; loadOffers(); }
+    else if (a==='open-offer') openDrawer(id,'card');
+    else if (a==='edit-offer') openDrawer(id,'edit');
+    else if (a==='del-offer'){ await api('/api/offers/'+id,{method:'DELETE'}); toast('Оффер скрыт','warn',{type:'offer',ids:[id]}); loadOffers(); }
+    else if (a==='restore-offer'){ await api('/api/offers/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadOffers(); }
+    else if (a==='bulk-hide'){ const ids=[...S.sel]; await Promise.all(ids.map(i=>api('/api/offers/'+i,{method:'DELETE'}))); S.sel.clear(); toast('Скрыто: '+ids.length,'warn',{type:'offer',ids}); loadOffers(); }
+    else if (a==='bulk-clear'){ S.sel.clear(); loadOffers(); }
+    else if (a==='compare') openCompare();
+    else if (a==='closest'){ const r=await api('/api/analytics/closest?offer_id='+id); S.sel.add(id); S.sel.add(r.offer.id); updateBulk(); toast('Ближайший наш (score '+r.score+'): '+r.offer.offer_name,'ok'); openCompare(); }
+    else if (a==='load-missing') loadMissing(id, b.dataset.name);
+    else if (a==='drawer-tab'){ S.drawerTab=b.dataset.t; renderDrawer(); }
+    else if (a==='close-drawer') closeDrawer();
+    else if (a==='close-modal') closeModals();
+    else if (a==='unlock'){ S.drawer=await api('/api/offers/'+id+'/locks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({fields:[b.dataset.f],locked:false})}); S.editOriginal={...S.drawer}; renderDrawer(); loadOffers(); }
+    else if (a==='save-offer'){
+      const ch={}; $('#drawer-body').querySelectorAll('[name]').forEach(el=>{ const ov=String(S.editOriginal[el.name]??''); if(el.value!==ov) ch[el.name]=el.value; });
+      if(Object.keys(ch).length){ S.drawer=await api('/api/offers/'+id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(ch)}); S.editOriginal={...S.drawer}; toast('Сохранено и заблокировано 🔒','ok'); }
+      S.drawerTab='card'; renderDrawer(); loadOffers();
+    }
+    else if (a==='undo'){ const u=S.undo; if(!u) return; S.undo=null;
+      await Promise.all(u.ids.map(i=>api(`/api/${u.type==='comp'?'competitors':'offers'}/${i}/restore`,{method:'POST'})));
+      toast('Отменено','ok'); loadCompetitors(); loadOffers(); }
+  } catch (err){ toast('Ошибка: ' + err.message, 'danger'); }
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.dataset.select){ const id=+t.dataset.select; t.checked?S.sel.add(id):S.sel.delete(id); updateBulk(); }
+  else if (t.dataset.col){ S.cols=[...$('#col-chooser').querySelectorAll('input:checked')].map(x=>x.dataset.col); localStorage.setItem('cols',JSON.stringify(S.cols)); loadOffers(); }
+  else if (t.id==='opt-deleted') loadCompetitors();
+  else if (t.id==='offer-deleted') loadOffers();
+  else if (t.id==='offer-comp'){ S.compFilter=t.value; loadOffers(); }
+  else if (t.id==='offer-view'){ S.view=t.value; S.cols=PRESETS[t.value]; localStorage.setItem('view',t.value); localStorage.setItem('cols',JSON.stringify(S.cols)); renderChooser(); loadOffers(); }
+});
+let qT;
+document.addEventListener('input', e => {
+  if (e.target.id==='offer-q'){ clearTimeout(qT); qT=setTimeout(()=>{ S.q=e.target.value.trim(); loadOffers(); },250); }
+});
+$('#add-comp').addEventListener('submit', async e => {
+  e.preventDefault(); const f=new FormData(e.target);
+  try { await api('/api/competitors',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.get('name'),base_url:f.get('base_url')})}); e.target.reset(); loadCompetitors(); toast('Добавлено','ok'); }
+  catch(err){ toast('Ошибка: '+err.message,'danger'); }
+});
+document.addEventListener('keydown', e => { if(e.key==='Escape'){ closeModals(); closeDrawer(); } });
+document.querySelectorAll('.modal').forEach(m => m.addEventListener('click', e => { if(e.target===m) closeModals(); }));
+
+/* ---------- init ---------- */
+$('#offer-view').value = S.view;
+renderChooser();
+loadOfferFilter();
+loadCompetitors();
+loadOffers();
+loadSummary();
+pollRuns();

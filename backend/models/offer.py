@@ -48,3 +48,4 @@ class Offer(Base):
     competitor: Mapped["Competitor"] = relationship(back_populates="offers")
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
     search_text: Mapped[str | None] = mapped_column(Text)  # нормализованный blob для поиска
+    manual_fields: Mapped[str | None] = mapped_column(Text)  # JSON-список залоченных полей

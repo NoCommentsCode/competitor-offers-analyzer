@@ -22,3 +22,10 @@ async def missing(competitor_id: int | None = None, own_id: int | None = None,
 async def summary(own_id: int | None = None, session: AsyncSession = Depends(get_session)):
     """По каждому конкуренту: всего офферов / сколько отсутствует у нас."""
     return await analytics_service.summary(session, own_id)
+
+
+@router.get("/closest")
+async def closest(offer_id: int, own_id: int | None = None, session: AsyncSession = Depends(get_session)):
+    r = await analytics_service.closest_own(session, offer_id, own_id)
+    if r is None: raise HTTPException(404, "Ближайший наш не найден")
+    return {"score": r["score"], "offer": OfferRead.model_validate(r["offer"])}

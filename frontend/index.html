@@ -1,92 +1,137 @@
 <!doctype html>
 <html lang="ru">
-
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Competitor Offers Analyzer</title>
-  <link rel="stylesheet" href="styles.css?v=20261221">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Competitor Offers Analyzer</title>
+<link rel="stylesheet" href="styles.css?v=20261221">
 </head>
-
 <body>
-  <header>
-    <h1>Competitor Offers Analyzer</h1>
-    <nav><button data-tab="competitors" class="active">Конкуренты</button>
-      <button data-tab="offers">Офферы</button>
-      <button data-tab="analytics">Аналитика</button>
-    </nav>
-  </header>
-  <main>
-    <section id="competitors" class="tab active">
-      <form id="add-comp"><input name="name" placeholder="Название" required>
-        <input name="base_url" placeholder="https://…" type="url" required><button>Добавить</button>
+<div class="bg-glow" aria-hidden="true"></div>
+<div class="bg-grain" aria-hidden="true"></div>
+
+<header class="topbar">
+  <div class="brand"><span class="brand-mark"></span><span class="brand-name">Competitor&nbsp;Offers&nbsp;Analyzer</span></div>
+  <nav class="tabs" id="tabs">
+    <button data-action="tab" data-tab="competitors" class="tab-btn active">Конкуренты</button>
+    <button data-action="tab" data-tab="offers" class="tab-btn">Офферы</button>
+    <button data-action="tab" data-tab="analytics" class="tab-btn">Аналитика</button>
+  </nav>
+  <div class="topbar-right">
+    <button class="btn ghost" data-action="compare" id="compare-btn">Сравнить <span class="pill" id="compare-count">0</span></button>
+  </div>
+</header>
+
+<main class="shell">
+  <!-- КОНКУРЕНТЫ -->
+  <section class="tab open" id="tab-competitors">
+    <div class="panel reveal">
+      <div class="panel-head"><h2>Витрины конкурентов</h2><span class="sub" id="comp-count"></span></div>
+      <form class="row-form" id="add-comp">
+        <input name="name" placeholder="Название" required>
+        <input name="base_url" type="url" placeholder="https://…" required>
+        <button class="btn primary" type="submit">+ Добавить</button>
       </form>
-      <div class="bar">
-        <label class="chk"><input type="checkbox" id="opt-headed"> видимый браузер (headed)</label>
-        <label class="chk"><input type="checkbox" id="opt-deleted"> показать удалённых</label>
+      <div class="toolbar">
+        <label class="chk"><input type="checkbox" id="opt-headed"><span>видимый браузер</span></label>
+        <label class="chk"><input type="checkbox" id="opt-deleted"><span>показать удалённых</span></label>
+        <button class="btn ghost" data-action="refresh">⟳ Обновить</button>
       </div>
-      <table id="comp-table">
-        <thead>
-          <tr>
-            <th>ID</th>
-            <th>Название</th>
-            <th>URL</th>
-            <th>Статус</th>
-            <th>Последний сбор</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </section>
-    <section id="offers" class="tab">
-      <div class="bar"><select id="offer-comp"></select><input id="offer-q" placeholder="поиск по 6 полям…"><button
-          id="offer-load">Показать</button>
-        <details class="cols">
-          <summary>Колонки</summary>
-          <div id="col-chooser"></div>
-        </details>
-      </div>
-      <table id="offer-table">
-        <thead></thead>
-        <tbody></tbody>
-      </table>
-    </section>
-    <section id="analytics" class="tab">
-      <table id="sum-table">
-        <thead>
-          <tr>
-            <th>Конкурент</th>
-            <th>Всего</th>
-            <th>Нет у нас</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-      <h3 id="missing-title"></h3>
-      <table id="missing-table">
-        <thead>
-          <tr>
-            <th>Оффер</th>
-            <th>Партнёр</th>
-            <th>Рекламодатель</th>
-            <th>Вознаграждение</th>
-          </tr>
-        </thead>
-        <tbody></tbody>
-      </table>
-    </section>
-  </main>
-  <div id="modal" class="modal hidden">
-    <div class="modal-box">
-      <h3 id="modal-title"></h3>
-      <div id="modal-body"></div>
-      <div class="bar"><button id="modal-save">Сохранить</button><button id="modal-cancel" class="ghost">Отмена</button>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>ID</th><th>Название</th><th>URL</th><th>Статус</th><th>Последний сбор</th><th class="ta-r">Действия</th></tr></thead>
+          <tbody id="comp-body"></tbody>
+        </table>
       </div>
     </div>
-  </div>
-  <script src="app.js?v=20261221"></script>
-</body>
+  </section>
 
+  <!-- ОФФЕРЫ -->
+  <section class="tab" id="tab-offers">
+    <div class="panel reveal">
+      <div class="panel-head"><h2>Офферы</h2><span class="sub" id="offer-count"></span></div>
+      <div class="toolbar">
+        <select id="offer-comp" class="select"></select>
+        <div class="search"><span class="search-ico">⌕</span><input id="offer-q" placeholder="поиск: имя, партнёр, описание, условия, вознаграждение, категория…"></div>
+        <select id="offer-view" class="select" title="Сохранённый набор колонок">
+          <option value="default">Вид: базовый</option>
+          <option value="full">Вид: полный</option>
+          <option value="legal">Вид: юридический</option>
+        </select>
+        <details class="cols"><summary>Колонки</summary><div id="col-chooser" class="cols-pop"></div></details>
+        <label class="chk"><input type="checkbox" id="offer-deleted"><span>удалённые</span></label>
+      </div>
+      <div class="bulkbar" id="bulkbar" hidden>
+        <span id="bulk-count"></span>
+        <button class="btn ghost" data-action="compare">Сравнить</button>
+        <button class="btn danger" data-action="bulk-hide">Скрыть выбранные</button>
+        <button class="btn ghost" data-action="bulk-clear">Снять выбор</button>
+      </div>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead id="offer-head"></thead>
+          <tbody id="offer-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- АНАЛИТИКА -->
+  <section class="tab" id="tab-analytics">
+    <div class="stat-row" id="stat-row"></div>
+    <div class="panel reveal">
+      <div class="panel-head"><h2>Чего нет у нас</h2><span class="sub">сравнение с dealsy.ru по erid / названию / ИНН</span></div>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th>Конкурент</th><th>Всего офферов</th><th>Нет у нас</th><th class="ta-r"></th></tr></thead>
+          <tbody id="sum-body"></tbody>
+        </table>
+      </div>
+      <h3 class="missing-title" id="missing-title"></h3>
+      <div class="table-wrap">
+        <table class="grid">
+          <thead><tr><th></th><th>Оффер</th><th>Партнёр</th><th>Рекламодатель</th><th>Вознаграждение</th><th class="ta-r"></th></tr></thead>
+          <tbody id="missing-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- drawer: детали оффера -->
+<div class="scrim" id="drawer-scrim" data-action="close-drawer"></div>
+<aside class="drawer" id="drawer">
+  <div class="drawer-head">
+    <div class="drawer-tabs">
+      <button class="btn ghost" data-action="drawer-tab" data-t="card">Карточка</button>
+      <button class="btn ghost" data-action="drawer-tab" data-t="popup">Попап</button>
+      <button class="btn ghost" data-action="drawer-tab" data-t="raw">Raw</button>
+      <button class="btn ghost" data-action="drawer-tab" data-t="edit">Правка</button>
+    </div>
+    <button class="icon-btn" data-action="close-drawer" title="Закрыть">✕</button>
+  </div>
+  <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<!-- modal: конкурент -->
+<div class="modal" id="comp-modal">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="comp-modal-title">Конкурент</h3><button class="icon-btn" data-action="close-modal">✕</button></div>
+    <div class="modal-body" id="comp-modal-body"></div>
+    <div class="modal-foot"><button class="btn primary" data-action="save-comp">Сохранить</button><button class="btn ghost" data-action="close-modal">Отмена</button></div>
+  </div>
+</div>
+
+<!-- modal: сравнение -->
+<div class="modal" id="compare-modal">
+  <div class="modal-box wide">
+    <div class="modal-head"><h3>Сравнение офферов</h3><button class="icon-btn" data-action="close-modal">✕</button></div>
+    <div class="modal-body" id="compare-body"></div>
+    <div class="modal-foot"><button class="btn ghost" data-action="close-modal">Закрыть</button></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<script src="app.js?v=20261221"></script>
+</body>
 </html>

@@ -66,3 +66,18 @@ async def summary(session: AsyncSession, own_id: int | None = None, threshold: f
              "total_offers": totals.get(cid, 0), "missing_offers": len(by.get(cid, []))}
             for cid, c in comps.items()
             if not (own and (cid == own.id or (c.domain or "") == (own.domain or "")))]
+
+
+async def closest_own(session, offer_id, own_id=None):
+    offer = await session.get(Offer, offer_id)
+    own = await get_own_competitor(session, own_id)
+    if offer is None or own is None: return None
+    own_offers = list(await session.scalars(select(Offer).where(
+        Offer.competitor_id == own.id, Offer.is_deleted == False)))
+    n = _norm(offer.offer_name); best = None; bs = 0.0
+    for o in own_offers:
+        s = difflib.SequenceMatcher(None, n, _norm(o.offer_name)).ratio()
+        if offer.erid and o.erid == offer.erid: s = 1.0
+        elif offer.advertiser_inn and o.advertiser_inn == offer.advertiser_inn: s = min(1.0, s + 0.15)
+        if s > bs: bs, best = s, o
+    return {"score": round(bs, 2), "offer": best} if best else None
