@@ -11,3 +11,14 @@ th{background:#fafafa}
 input,select{padding:6px 8px;border:1px solid #ccc;border-radius:6px}
 button{padding:6px 12px;border:none;border-radius:6px;background:#2563eb;color:#fff;cursor:pointer}
 td button{background:#16a34a}
+mark{background:#fde68a;padding:0 1px;border-radius:2px}
+.badge{padding:2px 8px;border-radius:10px;font-size:11px}
+.badge.running{background:#dbeafe;color:#1d4ed8}.badge.success{background:#dcfce7;color:#15803d}
+.badge.failed{background:#fee2e2;color:#b91c1c}.badge.idle{background:#eee;color:#666}
+button.ghost{background:#e5e7eb;color:#111}button.danger{background:#dc2626}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center}
+.modal.hidden{display:none}.modal-box{background:#fff;border-radius:10px;padding:20px;min-width:340px;display:flex;flex-direction:column;gap:10px}
+.modal-box label{display:flex;flex-direction:column;gap:4px;font-size:13px}
+.modal-box label.chk{flex-direction:row;align-items:center}
+.cols{position:relative}.cols summary{cursor:pointer;padding:6px 8px;border:1px solid #ccc;border-radius:6px}
+.cols div{position:absolute;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;z-index:10;display:flex;flex-direction:column;gap:4px}

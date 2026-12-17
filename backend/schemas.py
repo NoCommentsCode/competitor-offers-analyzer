@@ -25,6 +25,7 @@ class CompetitorRead(BaseModel):
     name: str
     base_url: str
     is_active: bool
+    is_deleted: bool
     notes: str | None
     created_at: datetime
     last_scraped_at: datetime | None

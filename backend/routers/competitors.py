@@ -47,3 +47,8 @@ async def update_competitor(competitor_id: int, data: CompetitorUpdate, session:
 async def delete_competitor(competitor_id: int, session: AsyncSession = Depends(get_session)):
     competitor = await _get_or_404(competitor_id, session)
     await competitor_service.delete_competitor(session, competitor)
+
+
+@router.post("/{competitor_id}/restore", response_model=CompetitorRead)
+async def restore_competitor(competitor_id: int, session: AsyncSession = Depends(get_session)):
+    return await competitor_service.restore_competitor(session, await _get_or_404(competitor_id, session))

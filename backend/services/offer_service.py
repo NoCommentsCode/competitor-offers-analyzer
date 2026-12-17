@@ -1,4 +1,5 @@
 import hashlib
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import func, select
@@ -67,6 +68,7 @@ async def upsert_offer(
     if raw_html:
         offer.raw_html = raw_html
 
+    offer.search_text = build_search_text(offer)
     await session.commit()
     await session.refresh(offer)
     return offer, created
@@ -79,14 +81,21 @@ async def list_offers(
     limit: int = 50,
     offset: int = 0,
 ) -> list[Offer]:
-    stmt = select(Offer).order_by(Offer.id.desc())
+    stmt = select(Offer).where(Offer.is_deleted == False).order_by(Offer.id.desc())
     if competitor_id is not None:
         stmt = stmt.where(Offer.competitor_id == competitor_id)
     if q:
-        pattern = f"%{q}%"
-        stmt = stmt.where(Offer.offer_name.ilike(pattern) | Offer.partner_name.ilike(pattern))
+        stmt = stmt.where(Offer.search_text.contains(_norm(q), autoescape=True))
     return list(await session.scalars(stmt.limit(limit).offset(offset)))
 
 
 async def get_offer(session: AsyncSession, offer_id: int) -> Offer | None:
     return await session.get(Offer, offer_id)
+
+
+def _norm(s):
+    return re.sub(r"\s+", " ", (s or "").replace("\xa0", " ")).strip().lower()
+
+def build_search_text(o) -> str:
+    return " ".join(_norm(getattr(o, f)) for f in
+                    ("offer_name", "partner_name", "description", "conditions", "reward_info", "category"))

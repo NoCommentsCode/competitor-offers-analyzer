@@ -75,3 +75,16 @@ async def get_or_create_competitor(session, url: str) -> Competitor:
             comp.showcase_urls = json.dumps(urls)
             await session.commit()
     return comp
+
+
+async def list_competitors(session):
+    return list(await session.scalars(
+        select(Competitor).where(Competitor.is_deleted == False).order_by(Competitor.id)))
+
+async def delete_competitor(session, competitor):
+    competitor.is_deleted = True
+    await session.commit()
+
+async def restore_competitor(session, competitor):
+    competitor.is_deleted = False
+    await session.commit()

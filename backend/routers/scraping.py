@@ -5,6 +5,9 @@ from backend.database import get_session
 from backend.schemas import ScrapeRunRead
 from backend.services import competitor_service, scraping_service
 
+from backend.models import ScrapeRun
+from sqlalchemy import select
+
 router = APIRouter(prefix="/api/scraping", tags=["scraping"])
 
 
@@ -15,6 +18,10 @@ async def start_scraping(competitor_id: int, background: BackgroundTasks,
     comp = await competitor_service.get_competitor(session, competitor_id)
     if comp is None:
         raise HTTPException(404, "Конкурент не найден")
+    active = await session.scalar(select(ScrapeRun).where(
+        ScrapeRun.competitor_id == competitor_id, ScrapeRun.status == "running"))
+    if active:
+        raise HTTPException(409, "Сбор уже запущен")
     run = await scraping_service.create_run(session, competitor_id)
     run.status = "running"
     await session.commit()

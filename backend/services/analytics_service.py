@@ -16,7 +16,9 @@ def _norm(s: str | None) -> str:
 async def get_own_competitor(session, own_id=None):
     if own_id:
         return await session.get(Competitor, own_id)
-    for c in await session.scalars(select(Competitor)):
+    for c in await session.scalars(
+        select(Competitor).where(Competitor.is_deleted == False)
+    ):
         if (c.domain or "") == settings.own_domain or "dealsy" in (c.base_url or "").lower():
             return c
     return None
@@ -28,12 +30,12 @@ async def missing_offers(session: AsyncSession, competitor_id: int | None = None
     if own is None:
         return {"error": "Своя витрина (dealsy) не найдена в БД"}
     own_offers = list(await session.scalars(
-        select(Offer).where(Offer.competitor_id == own.id, Offer.is_active == True)))
+        select(Offer).where(Offer.competitor_id == own.id, Offer.is_active == True, Offer.is_deleted == False)))
     own_erids = {o.erid for o in own_offers if o.erid}
     own_names = [_norm(o.offer_name) for o in own_offers]
     own_inns = {o.advertiser_inn for o in own_offers if o.advertiser_inn}
 
-    q = select(Offer).where(Offer.is_active == True, Offer.competitor_id != own.id)
+    q = select(Offer).where(Offer.is_active == True, Offer.competitor_id != own.id, Offer.is_deleted == False)
     if competitor_id:
         q = q.where(Offer.competitor_id == competitor_id)
     by_comp: dict[int, list[Offer]] = {}
@@ -54,9 +56,11 @@ async def summary(session: AsyncSession, own_id: int | None = None, threshold: f
     by = await missing_offers(session, None, own_id, threshold)
     if isinstance(by, dict) and "error" in by:
         return []
-    comps = {c.id: c for c in await session.scalars(select(Competitor))}
+    comps = {c.id: c for c in await session.scalars(
+        select(Competitor).where(Competitor.is_deleted == False)
+    )}
     totals: dict[int, int] = {}
-    for o in await session.scalars(select(Offer).where(Offer.is_active == True)):
+    for o in await session.scalars(select(Offer).where(Offer.is_active == True, Offer.is_deleted == False)):
         totals[o.competitor_id] = totals.get(o.competitor_id, 0) + 1
     return [{"competitor_id": cid, "competitor_name": c.name,
              "total_offers": totals.get(cid, 0), "missing_offers": len(by.get(cid, []))}

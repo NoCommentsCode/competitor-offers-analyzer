@@ -1,25 +1,88 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Competitor Offers Analyzer</title><link rel="stylesheet" href="styles.css"></head>
+<!doctype html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Competitor Offers Analyzer</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+
 <body>
-<header><h1>Competitor Offers Analyzer</h1>
-<nav><button data-tab="competitors" class="active">Конкуренты</button>
-<button data-tab="offers">Офферы</button>
-<button data-tab="analytics">Аналитика</button></nav></header>
-<main>
-<section id="competitors" class="tab active">
-  <form id="add-comp"><input name="name" placeholder="Название" required>
-    <input name="base_url" placeholder="https://…" type="url" required>
-    <button>Добавить</button></form>
-  <table id="comp-table"><thead><tr><th>ID</th><th>Название</th><th>URL</th><th>Последний сбор</th><th></th></tr></thead><tbody></tbody></table>
-</section>
-<section id="offers" class="tab">
-  <div class="bar"><select id="offer-comp"></select><input id="offer-q" placeholder="поиск…"><button id="offer-load">Показать</button></div>
-  <table id="offer-table"><thead><tr><th>Оффер</th><th>Партнёр</th><th>Категория</th><th>Вознаграждение</th><th>erid</th><th>Источник</th></tr></thead><tbody></tbody></table>
-</section>
-<section id="analytics" class="tab">
-  <table id="sum-table"><thead><tr><th>Конкурент</th><th>Всего</th><th>Нет у нас</th><th></th></tr></thead><tbody></tbody></table>
-  <h3 id="missing-title"></h3>
-  <table id="missing-table"><thead><tr><th>Оффер</th><th>Партнёр</th><th>Рекламодатель</th><th>Вознаграждение</th></tr></thead><tbody></tbody></table>
-</section>
-</main><script src="app.js"></script></body></html>
+  <header>
+    <h1>Competitor Offers Analyzer</h1>
+    <nav><button data-tab="competitors" class="active">Конкуренты</button>
+      <button data-tab="offers">Офферы</button>
+      <button data-tab="analytics">Аналитика</button>
+    </nav>
+  </header>
+  <main>
+    <section id="competitors" class="tab active">
+      <form id="add-comp"><input name="name" placeholder="Название" required>
+        <input name="base_url" placeholder="https://…" type="url" required><button>Добавить</button>
+      </form>
+      <table id="comp-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Название</th>
+            <th>URL</th>
+            <th>Статус</th>
+            <th>Последний сбор</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="offers" class="tab">
+      <div class="bar"><select id="offer-comp"></select><input id="offer-q" placeholder="поиск по 6 полям…"><button
+          id="offer-load">Показать</button>
+        <details class="cols">
+          <summary>Колонки</summary>
+          <div id="col-chooser"></div>
+        </details>
+      </div>
+      <table id="offer-table">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </section>
+    <section id="analytics" class="tab">
+      <table id="sum-table">
+        <thead>
+          <tr>
+            <th>Конкурент</th>
+            <th>Всего</th>
+            <th>Нет у нас</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+      <h3 id="missing-title"></h3>
+      <table id="missing-table">
+        <thead>
+          <tr>
+            <th>Оффер</th>
+            <th>Партнёр</th>
+            <th>Рекламодатель</th>
+            <th>Вознаграждение</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </section>
+  </main>
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <h3 id="modal-title"></h3>
+      <div id="modal-body"></div>
+      <div class="bar"><button id="modal-save">Сохранить</button><button id="modal-cancel" class="ghost">Отмена</button>
+      </div>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+
+</html>

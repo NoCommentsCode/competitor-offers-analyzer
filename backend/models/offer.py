@@ -46,3 +46,5 @@ class Offer(Base):
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     competitor: Mapped["Competitor"] = relationship(back_populates="offers")
+    is_deleted: Mapped[bool] = mapped_column(Boolean, default=False)
+    search_text: Mapped[str | None] = mapped_column(Text)  # нормализованный blob для поиска
