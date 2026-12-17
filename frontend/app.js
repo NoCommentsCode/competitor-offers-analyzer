@@ -25,7 +25,10 @@ function renderCompStatus(){
     const r=runs[+tr.dataset.id];const cell=tr.querySelector('.status');
     if(!r){cell.innerHTML='<span class="badge idle">—</span>';return;}
     const tip=r.error_log?` title="${esc(r.error_log)}"`:'';
-    cell.innerHTML=`<span class="badge ${esc(r.status)}"${tip}>${esc(r.status)}</span>`;
+    cell.innerHTML = r
+      ? `<span class="badge ${r.status}">${r.status}</span>` +
+        (r.status === 'failed' ? `<div class="err">${esc((r.error_log || '').split('\n').filter(Boolean).pop() || '')}</div>` : '')
+      : '<span class="badge idle">—</span>';
   });
 }
 async function loadCompetitors(){
@@ -112,3 +115,4 @@ async function loadMissing(cid,name){
     <td>${esc(o.advertiser_name||'')}</td><td>${esc(o.reward_info||'')}</td></tr>`).join('');
 }
 loadCompetitors();pollRuns();
+$('#opt-deleted').onchange = loadCompetitors;

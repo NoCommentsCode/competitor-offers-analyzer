@@ -22,3 +22,4 @@ button.ghost{background:#e5e7eb;color:#111}button.danger{background:#dc2626}
 .modal-box label.chk{flex-direction:row;align-items:center}
 .cols{position:relative}.cols summary{cursor:pointer;padding:6px 8px;border:1px solid #ccc;border-radius:6px}
 .cols div{position:absolute;background:#fff;border:1px solid #ccc;border-radius:6px;padding:8px;z-index:10;display:flex;flex-direction:column;gap:4px}
+.err{color:#b91c1c;font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

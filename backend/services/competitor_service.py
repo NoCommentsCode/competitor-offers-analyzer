@@ -10,10 +10,28 @@ from backend.schemas import CompetitorCreate, CompetitorUpdate
 
 
 async def create_competitor(session: AsyncSession, data: CompetitorCreate) -> Competitor:
-    competitor = Competitor(name=data.name.strip(), base_url=str(data.base_url),
-                            domain=domain_of(str(data.base_url)),
-                            showcase_urls=json.dumps([str(data.base_url)]),
-                            is_active=data.is_active, notes=data.notes)
+    url = str(data.base_url)
+    dom = domain_of(url)
+    existing = await session.scalar(select(Competitor).where(Competitor.domain == dom))
+    if existing is None:
+        existing = await session.scalar(select(Competitor).where(Competitor.base_url == url))
+    if existing is not None:
+        if not existing.is_deleted:
+            raise ValueError("Конкурент с таким URL уже существует")
+        existing.is_deleted = False
+        existing.name = data.name.strip()
+        existing.base_url = url
+        existing.is_active = data.is_active
+        existing.notes = data.notes
+        urls = json.loads(existing.showcase_urls or "[]")
+        if url not in urls:
+            urls.append(url)
+        existing.showcase_urls = json.dumps(urls)
+        await session.commit()
+        await session.refresh(existing)
+        return existing
+    competitor = Competitor(name=data.name.strip(), base_url=url, domain=dom,
+                            showcase_urls=json.dumps([url]), is_active=data.is_active, notes=data.notes)
     session.add(competitor)
     try:
         await session.commit()
@@ -24,8 +42,11 @@ async def create_competitor(session: AsyncSession, data: CompetitorCreate) -> Co
     return competitor
 
 
-async def list_competitors(session: AsyncSession) -> list[Competitor]:
-    return list(await session.scalars(select(Competitor).order_by(Competitor.id)))
+async def list_competitors(session, include_deleted: bool = False):
+    q = select(Competitor).order_by(Competitor.id)
+    if not include_deleted:
+        q = q.where(Competitor.is_deleted == False)
+    return list(await session.scalars(q))
 
 
 async def get_competitor(session: AsyncSession, competitor_id: int) -> Competitor | None:
@@ -48,7 +69,7 @@ async def update_competitor(session: AsyncSession, competitor: Competitor, data:
 
 
 async def delete_competitor(session: AsyncSession, competitor: Competitor) -> None:
-    await session.delete(competitor)
+    competitor.is_deleted = True
     await session.commit()
 
 
@@ -78,16 +99,6 @@ async def get_or_create_competitor(session, url: str) -> Competitor:
             await session.commit()
     return comp
 
-
-async def list_competitors(session, include_deleted: bool = False):
-    q = select(Competitor).order_by(Competitor.id)
-    if not include_deleted:
-        q = q.where(Competitor.is_deleted == False)
-    return list(await session.scalars(q))
-
-async def delete_competitor(session, competitor):
-    competitor.is_deleted = True
-    await session.commit()
 
 async def restore_competitor(session, competitor):
     competitor.is_deleted = False

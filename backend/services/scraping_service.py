@@ -1,5 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+import asyncio
+import sys
 import traceback
 from datetime import datetime, timezone
 
@@ -25,13 +27,23 @@ async def list_runs(session: AsyncSession, competitor_id: int | None = None, lim
     return list(await session.scalars(stmt))
 
 
-async def execute_run(run_id, competitor_id, *, popups=False, llm=False, limit=0, remap=False, headed=False):
+def _scrape_blocking(url: str, **kw):
+    """Скрейп в отдельном потоке с собственным loop: Proactor на Windows независимо от uvicorn."""
+    loop = asyncio.ProactorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(scrape_showcase(url, **kw))
+    finally:
+        loop.close()
+
+
+async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=False, limit=0, remap=False, headed=False):
     async with SessionLocal() as s:
         run = await s.get(ScrapeRun, run_id)
         comp = await s.get(Competitor, competitor_id)
         try:
-            res = await scrape_showcase(comp.base_url, headless=not headed, collect_popups=popups,
-                                        popup_limit=limit, remap=remap)
+            res = await asyncio.to_thread(
+                _scrape_blocking, comp.base_url, headless=not headed,
+                collect_popups=popups, popup_limit=limit, remap=remap)
             m = res["metrics"]
             new = upd = 0
             if res["api_mapped"]:
@@ -52,5 +64,6 @@ async def execute_run(run_id, competitor_id, *, popups=False, llm=False, limit=0
         except Exception:
             run.status = "failed"
             run.error_log = traceback.format_exc()[-2000:]
+            print(run.error_log, flush=True)   # теперь причина видна и в консоли сервера
         run.finished_at = datetime.now(timezone.utc)
         await s.commit()
