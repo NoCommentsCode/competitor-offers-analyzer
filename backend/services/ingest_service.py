@@ -1,8 +1,6 @@
 import asyncio
 import json
 
-from sqlalchemy import select
-
 from backend.database import SessionLocal, init_db
 from backend.llm.client import extract_offer
 from backend.llm.schemas import CompetitorOffer
@@ -10,16 +8,41 @@ from backend.services.competitor_service import get_or_create_competitor
 from backend.services.offer_service import upsert_offer
 
 
-async def save_api(url, mapped, raw):
+async def save_api(url, mapped, raw, limit=0):
     await init_db()
+    pairs = list(zip(mapped, raw))
+    if limit:
+        pairs = pairs[:limit]
     new = upd = 0
     async with SessionLocal() as s:
         comp = await get_or_create_competitor(s, url)
-        for m, r in zip(mapped, raw):
+        for m, r in pairs:
             _, c = await upsert_offer(s, comp.id, CompetitorOffer(**m), source_url=url,
                                       raw_html=json.dumps(r, ensure_ascii=False), extraction_source="api")
             new += int(c); upd += int(not c)
-    return new, upd
+    return new, upd, len(pairs)
+
+
+async def save_dom(url, cards, popups, limit=0):
+    """Один проход: первые limit карточек; попап если есть, иначе карточка. Считаем оффер один раз."""
+    await init_db()
+    pmap = {r["card_key"]: r["popup_html"] for r in (popups or []) if r.get("popup_html")}
+    subset = cards[:limit] if limit else cards
+    new = upd = fail = 0
+    async with SessionLocal() as s:
+        comp = await get_or_create_competitor(s, url)
+        for card in subset:
+            ph = pmap.get(card.get("key"))
+            html = ph or card["html"]
+            source = "popup" if ph else "card"
+            o = await asyncio.to_thread(extract_offer, html, source=source)
+            if o is None or not o.offer_name:
+                fail += 1; continue
+            _, c = await upsert_offer(s, comp.id, o, source_url=url, raw_html=html,
+                                      extraction_source=source,
+                                      match_name=card.get("key") if ph else None)
+            new += int(c); upd += int(not c)
+    return new, upd, fail, len(subset)
 
 
 async def save_cards(url, cards, limit=0):

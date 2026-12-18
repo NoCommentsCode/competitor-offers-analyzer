@@ -20,8 +20,10 @@ async def _get_or_404(offer_id, session):
 @router.get("", response_model=list[OfferRead])
 async def list_offers(competitor_id: int | None = None, q: str | None = None,
                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-                      include_deleted: bool = False, session: AsyncSession = Depends(get_session)):
-    return await offer_service.list_offers(session, competitor_id, q, limit, offset, include_deleted)
+                      include_deleted: bool = False, only_deleted: bool = False,
+                      session: AsyncSession = Depends(get_session)):
+    return await offer_service.list_offers(session, competitor_id, q, limit, offset,
+                                           include_deleted, only_deleted)
 
 
 @router.get("/counts")

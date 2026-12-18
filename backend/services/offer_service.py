@@ -69,11 +69,17 @@ async def upsert_offer(session, competitor_id, data, *, source_url=None, raw_htm
     return offer, created
 
 
-async def list_offers(session, competitor_id=None, q=None, limit=50, offset=0, include_deleted=False):
+async def list_offers(session, competitor_id=None, q=None, limit=50, offset=0,
+                      include_deleted=False, only_deleted=False):
     stmt = select(Offer).order_by(Offer.id.desc())
-    if not include_deleted: stmt = stmt.where(Offer.is_deleted == False)
-    if competitor_id is not None: stmt = stmt.where(Offer.competitor_id == competitor_id)
-    if q: stmt = stmt.where(Offer.search_text.contains(_norm(q), autoescape=True))
+    if only_deleted:
+        stmt = stmt.where(Offer.is_deleted == True)
+    elif not include_deleted:
+        stmt = stmt.where(Offer.is_deleted == False)
+    if competitor_id is not None:
+        stmt = stmt.where(Offer.competitor_id == competitor_id)
+    if q:
+        stmt = stmt.where(Offer.search_text.contains(_norm(q), autoescape=True))
     return list(await session.scalars(stmt.limit(limit).offset(offset)))
 
 

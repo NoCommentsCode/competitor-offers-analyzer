@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Competitor Offers Analyzer</title>
-<link rel="stylesheet" href="styles.css?v=20261222">
+<link rel="stylesheet" href="styles.css?v=20261223">
 </head>
 <body>
 <div class="bg-glow" aria-hidden="true"></div>
@@ -54,13 +54,17 @@
       <div class="toolbar">
         <select id="offer-comp" class="select"></select>
         <div class="search"><span class="search-ico">⌕</span><input id="offer-q" placeholder="поиск: имя, партнёр, описание, условия, вознаграждение, категория…"></div>
+        <select id="offer-status" class="select" title="Какие офферы показывать">
+          <option value="active">Активные</option>
+          <option value="deleted">Только удалённые</option>
+          <option value="all">Все</option>
+        </select>
         <select id="offer-view" class="select" title="Сохранённый набор колонок">
           <option value="default">Вид: базовый</option>
           <option value="full">Вид: полный</option>
           <option value="legal">Вид: юридический</option>
         </select>
         <details class="cols"><summary>Колонки</summary><div id="col-chooser" class="cols-pop"></div></details>
-        <label class="chk"><input type="checkbox" id="offer-deleted"><span>удалённые</span></label>
       </div>
       <div class="bulkbar" id="bulkbar" hidden>
         <span id="bulk-count"></span>
@@ -130,6 +134,6 @@
 </div>
 
 <div class="toasts" id="toasts"></div>
-<script src="app.js?v=20261222"></script>
+<script src="app.js?v=20261223"></script>
 </body>
 </html>

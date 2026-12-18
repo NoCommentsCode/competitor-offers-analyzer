@@ -79,16 +79,15 @@ async function pollRuns(){
   S.runs = {}; rs.forEach(r => { if (!S.runs[r.competitor_id] || r.id > S.runs[r.competitor_id].id) S.runs[r.competitor_id] = r; });
   const finished = rs.filter(r => S.prevRunning.has(r.id) && r.status !== 'running');
   S.prevRunning = new Set(rs.filter(r => r.status === 'running').map(r => r.id));
+  renderCompStatus();                      // in-place, без перерисовки таблицы
   if (finished.length){
     await loadCompetitors(); await loadCounts(); await loadOffers();
     for (const r of finished){
       if (r.status === 'success')
-        toast(`${compName(r.competitor_id)}: сохранено ${r.offers_new} новых, ${r.offers_updated} обновлено (извлечено ${r.offers_extracted}). В БД: ${S.counts[r.competitor_id]??0}`, 'ok');
+        toast(`${compName(r.competitor_id)}: обработано ${r.offers_extracted}, новых ${r.offers_new}, обновлено ${r.offers_updated}. В БД: ${S.counts[r.competitor_id]??0}`, 'ok');
       else
         toast(`${compName(r.competitor_id)}: сбор упал — ${(r.error_log||'').split('\n').filter(Boolean).pop()||'ошибка'}`, 'danger');
     }
-  } else if ($('#tab-competitors').classList.contains('open')){
-    loadCompetitors();
   }
   if (S.prevRunning.size) setTimeout(pollRuns, 3000);
 }
@@ -104,8 +103,9 @@ async function loadOfferFilter(){
     cs.map(c => `<option value="${c.id}" ${S.compFilter==c.id?'selected':''}>${esc(c.name)}${isOwn(c?'':'')||isOwn(c)?' (наш)':''}</option>`).join('');
 }
 async function loadOffers(){
-  const inc = $('#offer-deleted').checked;
-  let os = await api(`/api/offers?limit=200&include_deleted=${inc}${S.compFilter?'&competitor_id='+S.compFilter:''}${S.q?'&q='+encodeURIComponent(S.q):''}`);
+  const st = $('#offer-status').value;
+  const scope = st==='deleted' ? 'only_deleted=true' : st==='all' ? 'include_deleted=true' : '';
+  let os = await api(`/api/offers?limit=200${scope?'&'+scope:''}${S.compFilter?'&competitor_id='+S.compFilter:''}${S.q?'&q='+encodeURIComponent(S.q):''}`);
   const {k, dir} = S.sort;
   os.sort((a,b) => { const x=a[k]??'', y=b[k]??''; return (typeof x==='number'&&typeof y==='number') ? (x-y)*dir : String(x).localeCompare(String(y),'ru')*dir; });
   S.offers = os;
@@ -270,7 +270,7 @@ document.addEventListener('change', e => {
   if (t.dataset.select){ const id=+t.dataset.select; t.checked?S.sel.add(id):S.sel.delete(id); updateBulk(); }
   else if (t.dataset.col){ S.cols=[...$('#col-chooser').querySelectorAll('input:checked')].map(x=>x.dataset.col); localStorage.setItem('cols',JSON.stringify(S.cols)); loadOffers(); }
   else if (t.id==='opt-deleted') loadCompetitors();
-  else if (t.id==='offer-deleted') loadOffers();
+  else if (t.id==='offer-status') loadOffers();
   else if (t.id==='offer-comp'){ S.compFilter=t.value; loadOffers(); }
   else if (t.id==='offer-view'){ S.view=t.value; S.cols=PRESETS[t.value]; localStorage.setItem('view',t.value); localStorage.setItem('cols',JSON.stringify(S.cols)); renderChooser(); loadOffers(); }
 });
