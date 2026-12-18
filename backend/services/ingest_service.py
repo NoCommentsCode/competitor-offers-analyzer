@@ -6,9 +6,10 @@ from backend.llm.client import extract_offer
 from backend.llm.schemas import CompetitorOffer
 from backend.services.competitor_service import get_or_create_competitor
 from backend.services.offer_service import upsert_offer
+from scraper import control
 
 
-async def save_api(url, mapped, raw, limit=0):
+async def save_api(url, mapped, raw, limit=0, run_key=None):
     await init_db()
     pairs = list(zip(mapped, raw))
     if limit:
@@ -16,22 +17,27 @@ async def save_api(url, mapped, raw, limit=0):
     new = upd = 0
     async with SessionLocal() as s:
         comp = await get_or_create_competitor(s, url)
-        for m, r in pairs:
+        for i, (m, r) in enumerate(pairs, 1):
+            if control.is_stopped(run_key):
+                break
+            control.report(run_key, stage="save", done=i, total=len(pairs), detail=f"сохраняю {i}/{len(pairs)}")
             _, c = await upsert_offer(s, comp.id, CompetitorOffer(**m), source_url=url,
                                       raw_html=json.dumps(r, ensure_ascii=False), extraction_source="api")
             new += int(c); upd += int(not c)
     return new, upd, len(pairs)
 
 
-async def save_dom(url, cards, popups, limit=0):
-    """Один проход: первые limit карточек; попап если есть, иначе карточка. Считаем оффер один раз."""
+async def save_dom(url, cards, popups, limit=0, run_key=None):
     await init_db()
     pmap = {r["card_key"]: r["popup_html"] for r in (popups or []) if r.get("popup_html")}
     subset = cards[:limit] if limit else cards
     new = upd = fail = 0
     async with SessionLocal() as s:
         comp = await get_or_create_competitor(s, url)
-        for card in subset:
+        for i, card in enumerate(subset, 1):
+            if control.is_stopped(run_key):
+                break
+            control.report(run_key, stage="extract", done=i - 1, total=len(subset), detail=f"LLM {i}/{len(subset)}")
             ph = pmap.get(card.get("key"))
             html = ph or card["html"]
             source = "popup" if ph else "card"
@@ -42,6 +48,7 @@ async def save_dom(url, cards, popups, limit=0):
                                       extraction_source=source,
                                       match_name=card.get("key") if ph else None)
             new += int(c); upd += int(not c)
+    control.report(run_key, stage="save", done=new + upd, total=len(subset))
     return new, upd, fail, len(subset)
 
 

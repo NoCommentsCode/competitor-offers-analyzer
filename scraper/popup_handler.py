@@ -1,8 +1,9 @@
-"""Универсальная работа с попапами без CSS-конфигов."""
+"""Универсальная работа с попапами: поиск, раскрытие до стабильности, закрытие, обход + остановка/прогресс."""
 import re
 
 from playwright.async_api import Page
 
+from scraper import control
 from scraper.tab_handler import click_with_tab_guard
 
 EXPAND_STRONG = re.compile(r"(подробн|развернуть|читать далее|показать всё|показать все|ещё|еще|^да$|show all|expand|details)", re.I)
@@ -40,8 +41,6 @@ JS_FINGERPRINT = """
 }
 """
 
-# Кандидаты = видимые "листья" с коротким текстом. Не требуем cursor:pointer
-# (у ris триггер — div с hover:cursor-pointer, без hover cursor=auto).
 JS_EXPAND_CANDIDATES = """
 (el) => {
   const out = [];
@@ -51,7 +50,7 @@ JS_EXPAND_CANDIDATES = """
     if (r.width < 8 || r.height < 8 || s.display === 'none' || s.visibility === 'hidden') continue;
     const text = norm(n.innerText);
     if (!text || text.length > 40) continue;
-    if ([...n.children].some(c => (c.innerText || '').trim())) continue;  // только лист текста
+    if ([...n.children].some(c => (c.innerText || '').trim())) continue;
     out.push({ text });
   }
   return out;
@@ -139,7 +138,7 @@ async def expand_popup(page: Page, popup, max_expand: int = 6) -> int:
                     and EXPAND_RE.search(c["text"])]
         if not eligible:
             break
-        eligible.sort(key=lambda t: 0 if EXPAND_STRONG.search(t) else 1)  # сначала «Подробнее/Да»
+        eligible.sort(key=lambda t: 0 if EXPAND_STRONG.search(t) else 1)
         target = eligible[0]
         history.add(target)
         await popup.evaluate(JS_CLICK_BY_TEXT, target)
@@ -171,10 +170,14 @@ async def close_popup(page: Page) -> bool:
     return await _modal_gone(page)
 
 
-async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0) -> list[dict]:
+async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0, run_key=None) -> list[dict]:
     results = []
     subset = cards[:limit] if limit else cards
+    total = len(subset)
     for i, card in enumerate(subset, 1):
+        if control.is_stopped(run_key):
+            break
+        control.report(run_key, stage="popups", done=i - 1, total=total, detail=f"попап {i}/{total}")
         key = card.get("key") or card["text"]
         rec = {"index": i, "card_key": key, "popup_html": None, "expand_steps": 0,
                "closed": False, "tab_url": None, "error": None}
@@ -207,7 +210,5 @@ async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0) -
             except Exception:
                 pass
         results.append(rec)
-        if i % 10 == 0:
-            ok = sum(1 for r in results if r["popup_html"])
-            print(f"  попапы {i}/{len(subset)}: захвачено {ok}", flush=True)
+    control.report(run_key, stage="popups", done=len(results), total=total)
     return results

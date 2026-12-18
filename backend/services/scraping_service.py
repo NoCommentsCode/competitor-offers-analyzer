@@ -1,4 +1,4 @@
-"""Запуски сборщика: создание записи, список, фоновое исполнение."""
+"""Запуски сборщика: создание, список, фоновое исполнение с остановкой и прогрессом."""
 import asyncio
 import sys
 import traceback
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import SessionLocal
 from backend.models import Competitor, ScrapeRun
 from backend.services import ingest_service
+from scraper import control
 from scraper.playwright_scraper import scrape_showcase
 
 
@@ -39,20 +40,22 @@ def _scrape_blocking(url: str, **kw):
 
 
 async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=False, limit=0, remap=False, headed=False):
+    key = str(run_id)
+    control.start(key)
     async with SessionLocal() as s:
         run = await s.get(ScrapeRun, run_id)
         comp = await s.get(Competitor, competitor_id)
         try:
             res = await asyncio.to_thread(
                 _scrape_blocking, comp.base_url, headless=not headed,
-                collect_popups=popups, popup_limit=limit, remap=remap)
+                collect_popups=popups, popup_limit=limit, remap=remap, run_key=key)
             m = res["metrics"]
             new = upd = processed = 0
             if res["api_mapped"]:
-                n, u, p = await ingest_service.save_api(comp.base_url, res["api_mapped"], res["api_raw"], limit)
+                n, u, p = await ingest_service.save_api(comp.base_url, res["api_mapped"], res["api_raw"], limit, run_key=key)
                 new += n; upd += u; processed += p
             elif (llm or popups) and res["cards"]:
-                n, u, f, p = await ingest_service.save_dom(comp.base_url, res["cards"], res["popups"], limit)
+                n, u, f, p = await ingest_service.save_dom(comp.base_url, res["cards"], res["popups"], limit, run_key=key)
                 new += n; upd += u; processed += p
             run.cards_found = m.get("cards_found", 0)
             run.popups_opened = m.get("popups_opened") or 0
@@ -61,7 +64,7 @@ async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=Fals
             run.offers_new, run.offers_updated = new, upd
             run.errors_count = len(m.get("errors", []))
             run.error_log = "; ".join(m.get("errors", [])) or None
-            run.status = "success"
+            run.status = "stopped" if control.is_stopped(key) else "success"
             comp.last_scraped_at = datetime.now(timezone.utc)
         except Exception:
             run.status = "failed"
@@ -69,3 +72,4 @@ async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=Fals
             print(run.error_log, flush=True)
         run.finished_at = datetime.now(timezone.utc)
         await s.commit()
+    control.finish(key)

@@ -1,6 +1,7 @@
-"""Универсальный скролл до конца: stagnation detection + скролл внутреннего контейнера."""
+"""Универсальный скролл до конца: stagnation detection + внутренний контейнер + остановка/прогресс."""
 from playwright.async_api import Page
 
+from scraper import control
 from scraper.card_collector import collect_step
 
 JS_SCROLL_BOTTOM = """
@@ -21,34 +22,29 @@ JS_SCROLL_BOTTOM = """
 """
 
 
-async def scroll_until_all_loaded(
-    page: Page,
-    max_iterations: int = 60,      # 300 офферов батчами ~12 = 25 шагов, 60 с запасом
-    stagnation_limit: int = 3,
-    step_wait_ms: int = 1300,
-) -> dict:
+async def scroll_until_all_loaded(page: Page, max_iterations: int = 60, stagnation_limit: int = 3,
+                                  step_wait_ms: int = 1300, run_key=None) -> dict:
     prev, stagnation, steps = 0, 0, 0
     last_group = None
     for _ in range(max_iterations):
-        stats = await collect_step(page)  # собираем НА КАЖДОМ шаге (virtual scroll)
+        if control.is_stopped(run_key):
+            break
+        stats = await collect_step(page)
         last_group = stats.get("group") or last_group
         if stats["count"] > prev:
             stagnation = 0
         else:
             stagnation += 1
         prev = stats["count"]
+        control.report(run_key, stage="scroll", done=prev, detail=f"карточек: {prev}")
         if stagnation >= stagnation_limit:
             break
         await page.evaluate(JS_SCROLL_BOTTOM)
         await page.wait_for_timeout(step_wait_ms)
-        await page.mouse.wheel(0, 2500)  # дожать lazy-load
+        await page.mouse.wheel(0, 2500)
         await page.wait_for_timeout(400)
         steps += 1
     await page.evaluate("window.scrollTo(0, 0)")
     await page.wait_for_timeout(500)
     stats = await collect_step(page)
-    return {
-        "scroll_steps": steps,
-        "cards_found": max(prev, stats["count"]),
-        "card_group": last_group,
-    }
+    return {"scroll_steps": steps, "cards_found": max(prev, stats["count"]), "card_group": last_group}

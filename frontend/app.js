@@ -24,7 +24,8 @@ const PRESETS = {
   legal:['offer_name','advertiser_name','advertiser_inn','erid','promo_code','partner_url'],
 };
 const S = {
-  comp:[], offers:[], runs:{}, lastStatus:{}, counts:{}, summary:[], missing:[], missingName:'',
+  comp:[], offers:[], runs:{}, runsAll:[], progress:{}, lastStatus:{}, counts:{}, alerts:[],
+  summary:[], missing:[], missingComp:null, missingName:'',
   sel:new Set(), cols:JSON.parse(localStorage.getItem('cols')||'null')||PRESETS.default,
   view:localStorage.getItem('view')||'default', sort:{k:'id',dir:-1},
   q:'', compFilter:'', drawer:null, drawerTab:'card', editOriginal:null,
@@ -48,9 +49,9 @@ function setTab(name){
   closeCols();
   document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(s => s.classList.toggle('open', s.id === 'tab-' + name));
-  if (name === 'competitors') loadCompetitors();
+  if (name === 'competitors'){ loadCompetitors(); renderHistory(); }
   if (name === 'offers') loadOffers();
-  if (name === 'analytics') loadSummary();
+  if (name === 'analytics'){ loadSummary(); loadAlerts(); }
 }
 
 async function loadCounts(){
@@ -60,8 +61,16 @@ async function loadCounts(){
 
 function statusHtml(r){
   if (!r) return '<span class="badge idle">—</span>';
-  return `<span class="badge ${r.status}">${r.status}</span>` +
-    (r.status === 'failed' ? `<div class="err">${esc(lastLine(r.error_log))}</div>` : '');
+  let h = `<span class="badge ${r.status}">${r.status}</span>`;
+  if (r.status === 'failed') h += `<div class="err">${esc(lastLine(r.error_log))}</div>`;
+  if (r.status === 'running'){
+    const p = S.progress[r.id];
+    const pct = p && p.total > 0 ? Math.min(100, Math.round(p.done / p.total * 100)) : null;
+    h += `<div class="prog"><div class="prog-track"><div class="prog-fill ${pct===null?'indet':''}" style="width:${pct===null?35:pct}%"></div></div>
+      <div class="prog-label"><span>${esc(p ? (p.detail || p.stage) : 'запуск…')}</span>${pct!==null?`<span>${pct}%</span>`:''}
+      <button class="btn stop" data-action="stop-run" data-id="${r.id}" style="padding:2px 8px;font-size:11px">⏹ стоп</button></div></div>`;
+  }
+  return h;
 }
 function renderCompStatus(){
   document.querySelectorAll('#comp-body tr[data-id]').forEach(tr => {
@@ -73,10 +82,6 @@ async function loadCompetitors(){
   S.comp = await api('/api/competitors?include_deleted=' + $('#opt-deleted').checked);
   $('#comp-count').textContent = S.comp.length + ' витрин';
   $('#comp-body').innerHTML = S.comp.map((c, i) => {
-    const r = S.runs[c.id];
-    const status = r ? `<span class="badge ${r.status}">${r.status}</span>` +
-        (r.status === 'failed' ? `<div class="err">${esc((r.error_log||'').split('\n').filter(Boolean).pop()||'')}</div>` : '')
-      : '<span class="badge idle">—</span>';
     const act = c.is_deleted
       ? `<button class="btn ok" data-action="restore-comp" data-id="${c.id}">↩ Восстановить</button>`
       : `<button class="btn primary" data-action="run" data-id="${c.id}">Собрать</button>
@@ -88,29 +93,41 @@ async function loadCompetitors(){
       <td class="ta-r">${act}</td></tr>`;
   }).join('') || '<tr><td colspan="7" class="hint">Пока пусто — добавь витрину выше.</td></tr>';
 }
+function renderHistory(){
+  const rs = S.runsAll.slice(0, 15);
+  $('#hist-body').innerHTML = rs.map(r => `<tr>
+    <td>${r.id}</td><td>${esc(compName(r.competitor_id))}</td><td><span class="badge ${r.status}">${r.status}</span></td>
+    <td>${r.offers_extracted}</td><td>${r.offers_new}</td><td>${r.offers_updated}</td>
+    <td>${r.cards_found}</td><td>${r.popups_opened}</td><td>${fmt(r.finished_at)}</td></tr>`).join('')
+    || '<tr><td colspan="9" class="hint">Запусков ещё не было.</td></tr>';
+}
 
 async function pollRuns(){
   let rs = [];
   try { rs = await api('/api/scraping/runs?limit=100'); }
   catch (e) { setTimeout(pollRuns, 4000); return; }
+  S.runsAll = rs;
   S.runs = {}; rs.forEach(r => { if (!S.runs[r.competitor_id] || r.id > S.runs[r.competitor_id].id) S.runs[r.competitor_id] = r; });
-  const finished = [];
-  for (const r of rs){
-    if (S.lastStatus[r.id] === 'running' && r.status !== 'running') finished.push(r);
-    S.lastStatus[r.id] = r.status;
-  }
-  renderCompStatus();
+  const running = rs.filter(r => r.status === 'running');
+  const prog = await Promise.all(running.map(r => api(`/api/scraping/runs/${r.id}/progress`).catch(() => null)));
+  S.progress = {}; running.forEach((r, i) => { if (prog[i]) S.progress[r.id] = prog[i]; });
+  const finished = rs.filter(r => S.lastStatus[r.id] === 'running' && r.status !== 'running');
+  rs.forEach(r => S.lastStatus[r.id] = r.status);
+  renderCompStatus(); renderHistory();
   if (finished.length){
     await loadCounts(); await loadCompetitors();
     if ($('#tab-offers').classList.contains('open')) loadOffers();
+    loadAlerts();
     for (const r of finished){
       if (r.status === 'success')
         toast(`${compName(r.competitor_id)}: обработано ${r.offers_extracted}, новых ${r.offers_new}, обновлено ${r.offers_updated}. В БД: ${S.counts[r.competitor_id]??0}`, 'ok');
+      else if (r.status === 'stopped')
+        toast(`${compName(r.competitor_id)}: остановлен, сохранено ${r.offers_extracted} (новых ${r.offers_new}, обновлено ${r.offers_updated})`, 'warn');
       else
         toast(`${compName(r.competitor_id)}: сбор упал — ${lastLine(r.error_log)||'ошибка'}`, 'danger');
     }
   }
-  if (rs.some(r => r.status === 'running')) setTimeout(pollRuns, 3000);
+  if (running.length) setTimeout(pollRuns, 2000);
 }
 
 /* ---------- offers ---------- */
@@ -240,8 +257,21 @@ async function loadSummary(){
     <td>${esc(r.competitor_name)}</td><td>${r.total_offers}</td><td><span class="badge hit">${r.missing_offers}</span></td>
     <td class="ta-r"><button class="btn ghost" data-action="load-missing" data-id="${r.competitor_id}" data-name="${esc(r.competitor_name)}">Показать</button></td></tr>`).join('');
 }
+async function loadAlerts(){
+  S.alerts = await api('/api/analytics/alerts');
+  const n = S.alerts.length;
+  const pill = $('#alerts-count');
+  pill.hidden = n === 0; pill.textContent = n;
+  $('#alerts-panel').hidden = n === 0;
+  $('#alerts-body').innerHTML = S.alerts.map(a => `<div class="alert ${a.severity}">
+    <span class="badge ${a.severity==='danger'?'failed':'hit'}">${a.type}</span>
+    <span class="a-name">${esc(a.name)}</span><span class="a-msg">${esc(a.message)}</span>
+    <button class="btn ghost" data-action="run" data-id="${a.competitor_id}" style="margin-left:auto">Пересобрать</button></div>`).join('');
+}
 async function loadMissing(cid, name){
-  S.missingName = name; $('#missing-title').textContent = 'Нет у нас — ' + name;
+  S.missingComp = cid; S.missingName = name;
+  $('#missing-title').textContent = 'Нет у нас — ' + name;
+  $('#csv-comp-btn').hidden = false;
   S.missing = await api('/api/analytics/missing?competitor_id=' + cid);
   $('#missing-body').innerHTML = S.missing.map(o => `<tr>
     <td><input type="checkbox" data-select="${o.id}" ${S.sel.has(o.id)?'checked':''}></td>
@@ -258,13 +288,14 @@ document.addEventListener('click', async e => {
   const a = b.dataset.action, id = +b.dataset.id;
   try {
     if (a==='tab') setTab(b.dataset.tab);
-    else if (a==='refresh'){ await loadCounts(); loadCompetitors(); loadOffers(); loadSummary(); }
+    else if (a==='refresh'){ await loadCounts(); loadCompetitors(); renderHistory(); loadOffers(); loadSummary(); loadAlerts(); }
     else if (a==='run'){
       const lim = +($('#run-limit').value||0);
       const run = await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${$('#opt-headed').checked}&limit=${lim}`,{method:'POST'});
       S.runs[id] = run; S.lastStatus[run.id] = 'running'; renderCompStatus();
       toast('Сбор запущен','ok'); pollRuns();
     }
+    else if (a==='stop-run'){ await api(`/api/scraping/runs/${id}/stop`,{method:'POST'}); toast('Останавливаю, сохраню что успел…','warn'); pollRuns(); }
     else if (a==='edit-comp') openCompModal(id);
     else if (a==='del-comp'){ const c=S.comp.find(x=>x.id===id); await api('/api/competitors/'+id,{method:'DELETE'}); toast('Скрыт: '+(c?.name||id),'warn',{type:'comp',ids:[id]}); loadCompetitors(); loadCounts(); }
     else if (a==='restore-comp'){ await api('/api/competitors/'+id+'/restore',{method:'POST'}); toast('Восстановлен','ok'); loadCompetitors(); loadCounts(); }
@@ -277,12 +308,10 @@ document.addEventListener('click', async e => {
     else if (a==='bulk-hide'){ const ids=[...S.sel]; await Promise.all(ids.map(i=>api('/api/offers/'+i,{method:'DELETE'}))); S.sel.clear(); toast('Скрыто: '+ids.length,'warn',{type:'offer',ids}); loadOffers(); loadCounts(); }
     else if (a==='bulk-clear'){ S.sel.clear(); loadOffers(); }
     else if (a==='compare') openCompare();
-    else if (a==='closest'){
-      const r = await api('/api/analytics/closest?offer_id=' + id);
-      toast('Ближайший наш (score ' + r.score + '): ' + r.offer.offer_name, 'ok');
-      openCompare([id, r.offer.id], String(r.score));
-    }
+    else if (a==='closest'){ const r=await api('/api/analytics/closest?offer_id='+id); toast('Ближайший наш (score '+r.score+'): '+r.offer.offer_name,'ok'); openCompare([id, r.offer.id], String(r.score)); }
     else if (a==='load-missing') loadMissing(id, b.dataset.name);
+    else if (a==='export-csv'){ location.href = '/api/analytics/missing.csv'; }
+    else if (a==='export-csv-comp'){ location.href = '/api/analytics/missing.csv?competitor_id=' + S.missingComp; }
     else if (a==='drawer-tab'){ S.drawerTab=b.dataset.t; renderDrawer(); }
     else if (a==='close-drawer') closeDrawer();
     else if (a==='close-modal') closeModals();
@@ -325,4 +354,5 @@ loadOfferFilter();
 loadCounts().then(loadCompetitors);
 loadOffers();
 loadSummary();
+loadAlerts();
 pollRuns();
