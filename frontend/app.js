@@ -203,8 +203,8 @@ async function openCompModal(id){
     <label class="chk"><input type="checkbox" id="m-active" ${c.is_active?'checked':''}><span>активен</span></label>`;
   openModal('#comp-modal');
 }
-async function openCompare(){
-  const ids = [...S.sel];
+async function openCompare(ids, note){
+  ids = ids || [...S.sel];
   if (ids.length < 2) { toast('Выбери 2–3 оффера чекбоксами', 'warn'); return; }
   const [os, cs] = await Promise.all([
     Promise.all(ids.map(id => api('/api/offers/' + id))),
@@ -213,7 +213,9 @@ async function openCompare(){
   const own = id => { const c = cs.find(x=>x.id===id); return c ? isOwn(c) : false; };
   const cname = id => { const c = cs.find(x=>x.id===id); return c ? c.name : '#'+id; };
   const rows = [...FIELDS, {k:'extraction_source',l:'Источник'}];
-  let h = '<p class="hint">Зелёная колонка — наш оффер (dealsy), синяя — конкурент. Строки чередуются; жёлтым подсвечены различающиеся значения.</p>';
+  $('#compare-modal .modal-head h3').textContent = note ? 'Ближайший наш vs конкурент' : 'Сравнение офферов';
+  let h = '<p class="hint">' + (note ? 'Похожесть: ' + esc(note) + '. ' : '') +
+    'Зелёная колонка — наш оффер (dealsy), синяя — конкурент. Строки чередуются; жёлтым подсвечены различающиеся значения.</p>';
   h += '<div class="table-wrap cmp-wrap"><table class="grid cmp"><thead><tr><th>Поле</th>' +
     os.map(o => `<th class="${own(o.competitor_id)?'our':'theirs'}">${own(o.competitor_id)?'НАШ':'КОНКУРЕНТ'} · ${esc(cname(o.competitor_id))}<br><span class="sub">${esc(o.offer_name)}</span></th>`).join('') + '</tr></thead><tbody>';
   for (const f of rows){
@@ -275,7 +277,11 @@ document.addEventListener('click', async e => {
     else if (a==='bulk-hide'){ const ids=[...S.sel]; await Promise.all(ids.map(i=>api('/api/offers/'+i,{method:'DELETE'}))); S.sel.clear(); toast('Скрыто: '+ids.length,'warn',{type:'offer',ids}); loadOffers(); loadCounts(); }
     else if (a==='bulk-clear'){ S.sel.clear(); loadOffers(); }
     else if (a==='compare') openCompare();
-    else if (a==='closest'){ const r=await api('/api/analytics/closest?offer_id='+id); S.sel.add(id); S.sel.add(r.offer.id); updateBulk(); toast('Ближайший наш (score '+r.score+'): '+r.offer.offer_name,'ok'); openCompare(); }
+    else if (a==='closest'){
+      const r = await api('/api/analytics/closest?offer_id=' + id);
+      toast('Ближайший наш (score ' + r.score + '): ' + r.offer.offer_name, 'ok');
+      openCompare([id, r.offer.id], String(r.score));
+    }
     else if (a==='load-missing') loadMissing(id, b.dataset.name);
     else if (a==='drawer-tab'){ S.drawerTab=b.dataset.t; renderDrawer(); }
     else if (a==='close-drawer') closeDrawer();
