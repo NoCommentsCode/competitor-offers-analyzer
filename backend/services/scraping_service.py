@@ -1,12 +1,32 @@
+"""Запуски сборщика: создание записи, список, фоновое исполнение."""
 import asyncio
 import sys
 import traceback
 from datetime import datetime, timezone
 
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from backend.database import SessionLocal
 from backend.models import Competitor, ScrapeRun
 from backend.services import ingest_service
 from scraper.playwright_scraper import scrape_showcase
+
+
+async def create_run(session: AsyncSession, competitor_id: int) -> ScrapeRun:
+    """Создаёт запись о запуске (pending; роутер переведёт в running)."""
+    run = ScrapeRun(competitor_id=competitor_id, status="pending")
+    session.add(run)
+    await session.commit()
+    await session.refresh(run)
+    return run
+
+
+async def list_runs(session: AsyncSession, competitor_id: int | None = None, limit: int = 20) -> list[ScrapeRun]:
+    stmt = select(ScrapeRun).order_by(ScrapeRun.id.desc()).limit(limit)
+    if competitor_id is not None:
+        stmt = stmt.where(ScrapeRun.competitor_id == competitor_id)
+    return list(await session.scalars(stmt))
 
 
 def _scrape_blocking(url: str, **kw):
