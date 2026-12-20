@@ -1,9 +1,10 @@
 """Детерминированный брендо-зависимый матчинг офферов: нормализация, взвешенная близость, гейты."""
+import math
 import re
 from difflib import SequenceMatcher
 
 LEGAL = {'ооо', 'ао', 'пао', 'зао', 'ип', 'оао', 'нао', 'ltd', 'llc', 'inc', 'gmbh', 'jsc', 'pjsc'}
-DOMAIN = {'ru', 'com', 'net', 'org', 'su', 'рф', 'io', 'app', 'pro', 'online', 'shop', 'store', 'ru2'}
+DOMAIN = {'ru', 'com', 'net', 'org', 'su', 'рф', 'io', 'app', 'pro', 'online', 'shop', 'store'}
 MARKETING = {
     'в', 'на', 'за', 'с', 'по', 'и', 'или', 'для', 'от', 'до', 'из', 'под', 'при', 'без', 'не',
     'бесплатно', 'бесплатный', 'бесплатная', 'подарок', 'подарки', 'подарков', 'дарим',
@@ -69,6 +70,24 @@ def canon_cat(c: str | None) -> str:
     return CAT_MAP.get(k, k)
 
 
+def describe(o) -> dict:
+    """Единая структура оффера для матчинга — используется и для цели, и для каталога."""
+    return {'offer': o, 'nt': tokens(o.offer_name), 'bt': offer_brand(o),
+            'erid': o.erid, 'inn': o.advertiser_inn, 'cat': canon_cat(o.category),
+            'raw': norm(o.offer_name)}
+
+
+def prepare_catalog(own_offers: list) -> dict:
+    items = [describe(o) for o in own_offers]
+    df: dict[str, int] = {}
+    for it in items:
+        for t in it['nt']:
+            df[t] = df.get(t, 0) + 1
+    n = max(1, len(items))
+    idf = {t: math.log(1 + n / c) for t, c in df.items()}
+    return {'items': items, 'idf': idf, 'n': n}
+
+
 def _tok_match(a: str, b: str) -> bool:
     if a == b:
         return True
@@ -83,7 +102,7 @@ def _tok_match(a: str, b: str) -> bool:
 
 def brand_sim(a: set[str], b: set[str]) -> float:
     if not a or not b:
-        return -1.0  # неизвестно — не штрафуем
+        return -1.0  # бренд неизвестен — не штрафуем
     used, hits = set(), 0
     for x in a:
         for j, y in enumerate(b):
@@ -95,37 +114,23 @@ def brand_sim(a: set[str], b: set[str]) -> float:
     return hits / max(len(a), len(b))
 
 
-def prepare_catalog(own_offers: list) -> dict:
-    import math
-    items = []
-    df = {}
-    for o in own_offers:
-        nt = tokens(o.offer_name)
-        for t in nt:
-            df[t] = df.get(t, 0) + 1
-        items.append({'offer': o, 'nt': nt, 'bt': offer_brand(o),
-                      'erid': o.erid, 'inn': o.advertiser_inn, 'cat': canon_cat(o.category)})
-    n = max(1, len(items))
-    idf = {t: math.log(1 + n / c) for t, c in df.items()}
-    return {'items': items, 'idf': idf, 'n': n}
-
-
 def name_sim(a: set[str], b: set[str], idf: dict) -> float:
     if not a or not b:
         return 0.0
     w = lambda s: sum(idf.get(t, 1.5) for t in s)
-    inter = a & b
     denom = w(a) + w(b)
-    return (2 * w(inter) / denom) if denom else 0.0
+    return (2 * w(a & b) / denom) if denom else 0.0
 
 
 def score_pair(target: dict, cand: dict, idf: dict) -> tuple[float, dict]:
     if target['erid'] and cand['erid'] and target['erid'] == cand['erid']:
-        return 1.0, {'erid': True, 'brand': 1.0, 'name': 1.0}
+        return 1.0, {'erid': True, 'brand': 1.0, 'name': 1.0, 'different_brand': False}
     bs = brand_sim(target['bt'], cand['bt'])
     ns = name_sim(target['nt'], cand['nt'], idf)
-    name_raw = SequenceMatcher(None, target['raw'], cand['raw']).ratio()
-    ns = max(ns, 0.6 * ns + 0.4 * name_raw)
+    different_brand = (bs == 0.0)
+    if not different_brand:
+        raw = SequenceMatcher(None, target['raw'], cand['raw']).ratio()
+        ns = max(ns, 0.6 * ns + 0.4 * raw)
     base = 0.55 * ns + 0.45 * (bs if bs >= 0 else ns)
     same_inn = bool(target['inn'] and cand['inn'] and target['inn'] == cand['inn'])
     same_cat = bool(target['cat'] and cand['cat'] and target['cat'] == cand['cat'])
@@ -133,18 +138,11 @@ def score_pair(target: dict, cand: dict, idf: dict) -> tuple[float, dict]:
         base += 0.10
     if same_cat:
         base += 0.05
-    different_brand = (bs == 0.0)
     if different_brand:
         base = min(base, 0.25)
     return max(0.0, min(1.0, base)), {'brand': round(bs, 2), 'name': round(ns, 2),
                                       'same_inn': same_inn, 'same_cat': same_cat,
                                       'different_brand': different_brand}
-
-
-def describe(o) -> dict:
-    return {'offer': o, 'nt': tokens(o.offer_name), 'bt': offer_brand(o),
-            'erid': o.erid, 'inn': o.advertiser_inn, 'cat': canon_cat(o.category),
-            'raw': norm(o.offer_name)}
 
 
 def rank(target_offer, catalog: dict, limit: int = 5) -> list[dict]:
