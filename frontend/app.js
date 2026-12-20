@@ -10,6 +10,9 @@ const hl = (s, q) => { s = String(s ?? ''); if (!q) return esc(s);
 const fmt = d => d ? new Date(d).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
 const lastLine = s => (s || '').split('\n').filter(Boolean).pop() || '';
 const csvCell = s => '"' + String(s ?? '').replace(/"/g, '""') + '"';
+const INFLIGHT = new Set();
+const BUSY_ACTIONS = new Set(['closest','closest-force','refresh','load-missing','compare','run','stop-run',
+  'del-offer','restore-offer','bulk-hide','del-comp','restore-comp','save-comp','save-offer','unlock']);
 
 const FIELDS = [
   {k:'offer_name',l:'Оффер'},{k:'partner_name',l:'Партнёр'},{k:'category',l:'Категория'},
@@ -548,10 +551,23 @@ document.addEventListener('click', async e => {
   if (!e.target.closest('.cols')) closeCols();
   const b = e.target.closest('[data-action]'); if (!b) return;
   const a = b.dataset.action, id = +b.dataset.id;
+  const busy = BUSY_ACTIONS.has(a);
+  const key = (a === 'closest-force' ? 'closest' : a) + ':' + (id || b.dataset.scope || b.dataset.name || '');
+  let row = null;
+  if (busy){
+    if (INFLIGHT.has(key)) return;            // запрос уже идёт — игнорируем спам-клики
+    INFLIGHT.add(key);
+    b.classList.add('loading'); b.disabled = true;
+    row = b.closest('tr'); if (row) row.classList.add('row-busy');
+  }
   try {
     if (a==='tab') setTab(b.dataset.tab);
     else if (a==='density'){ S.density = S.density==='compact'?'normal':'compact'; localStorage.setItem('density',S.density); applyDensity(); toast('Плотность: ' + (S.density==='compact'?'компактная':'обычная')); }
-    else if (a==='refresh'){ await loadCounts(); loadCompetitors(); renderHistory(); loadOffers(); loadSummary(); loadAlerts(); }
+    else if (a==='refresh'){
+      await loadCounts();
+      await Promise.all([loadCompetitors(), loadOffers(), loadSummary(), loadAlerts()]);
+      renderHistory();
+    }
     else if (a==='run'){
       const lim = +($('#run-limit').value||0);
       const run = await api(`/api/scraping/run/${id}?popups=true&llm=true&headed=${$('#opt-headed').checked}&limit=${lim}`,{method:'POST'});
@@ -589,6 +605,7 @@ document.addEventListener('click', async e => {
     else if (a==='compare') openCompare();
     else if (a==='closest' || a==='closest-force'){
       const force = a==='closest-force';
+      toast(force ? 'Перепроверяю через LLM…' : 'Ищу похожий наш оффер…', '');
       const r = await api('/api/analytics/closest?offer_id=' + id + (force ? '&force=true' : ''));
       const labels = {same_offer:'Тот же оффер', same_product_different_terms:'Тот же продукт, другие условия',
                       different:'Разные офферы', unverified:'Без проверки LLM'};
@@ -617,6 +634,13 @@ document.addEventListener('click', async e => {
       await Promise.all(u.ids.map(i=>api(`/api/${u.type==='comp'?'competitors':'offers'}/${i}/restore`,{method:'POST'})));
       toast('Отменено','ok'); loadCompetitors(); loadOffers(); loadCounts(); }
   } catch (err){ toast('Ошибка: ' + err.message, 'danger'); }
+  finally {
+    if (busy){
+      INFLIGHT.delete(key);
+      b.classList.remove('loading'); b.disabled = false;
+      if (row) row.classList.remove('row-busy');
+    }
+  }
 });
 document.addEventListener('change', e => {
   const t = e.target;

@@ -182,3 +182,14 @@ td.diff{background:rgba(255,180,84,.14)}
 .toast{display:flex;align-items:center;gap:12px;background:var(--overlay);border:1px solid var(--line);border-left:3px solid var(--dom);border-radius:12px;padding:12px 14px;box-shadow:var(--shadow);animation:up .25s both;max-width:380px}
 .toast.ok{border-left-color:var(--ok)}.toast.warn{border-left-color:var(--warn)}.toast.danger{border-left-color:var(--danger)}
 @media(max-width:900px){.topbar{flex-wrap:wrap}.shell{padding-top:132px}.brand-name,.kbd-hint{display:none}.bar-l{width:110px}}
+.btn.loading,.icon-btn.loading{position:relative;pointer-events:none;opacity:.85}
+.btn.loading::after{content:"";display:inline-block;width:13px;height:13px;margin-left:7px;
+  border:2px solid currentColor;border-right-color:transparent;border-radius:50%;
+  animation:spin .7s linear infinite;vertical-align:-2px}
+.icon-btn.loading{color:transparent!important}
+.icon-btn.loading::after{content:"";position:absolute;inset:0;margin:auto;width:14px;height:14px;
+  border:2px solid var(--cyan);border-right-color:transparent;border-radius:50%;
+  animation:spin .7s linear infinite}
+.btn:disabled,.icon-btn:disabled{cursor:default}
+tr.row-busy button[data-action="closest"],tr.row-busy button[data-action="closest-force"]{opacity:.55;pointer-events:none}
+@keyframes spin{to{transform:rotate(360deg)}}
