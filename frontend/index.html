@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Competitor Offers Analyzer</title>
-<link rel="stylesheet" href="styles.css?v=20261227">
+<link rel="stylesheet" href="styles.css?v=20261228">
 </head>
 <body>
 <div class="bg-glow" aria-hidden="true"></div>
@@ -19,6 +19,7 @@
   </nav>
   <div class="topbar-right">
     <span class="kbd-hint">/ — поиск</span>
+    <button class="btn ghost" data-action="views" title="Управление сохранёнными видами">⚙ Виды</button>
     <button class="btn ghost" data-action="density" id="density-btn" title="Плотность таблиц">⇕ Плотность</button>
     <button class="btn ghost" data-action="compare" id="compare-btn">Сравнить <span class="pill" id="compare-count">0</span></button>
   </div>
@@ -71,7 +72,8 @@
           <option value="all">Все</option>
         </select>
         <select id="offer-view" class="select" title="Сохранённый вид"></select>
-        <button class="icon-btn" data-action="save-view" data-scope="offers" title="Сохранить текущий вид">💾</button>
+        <button class="icon-btn" data-action="save-view" data-scope="offers" title="Сохранить текущий вид как новый">💾</button>
+        <button class="icon-btn" data-action="views" title="Управление видами">⚙</button>
         <details class="cols"><summary>Колонки</summary><div id="col-chooser" class="cols-pop"></div></details>
       </div>
       <div class="bulkbar" id="bulkbar" hidden>
@@ -97,7 +99,7 @@
 
     <div class="panel reveal">
       <div class="panel-head"><h2>Чего нет у нас</h2><span class="sub">сравнение с dealsy.ru по erid / названию / ИНН</span>
-        <button class="btn info" data-action="export-csv" style="margin-left:auto">⬇ CSV всё</button></div>
+        <button class="btn ghost" data-action="export-csv" style="margin-left:auto" title="Полный набор полей, все конкуренты">⬇ CSV полный</button></div>
       <div class="table-wrap">
         <table class="grid">
           <thead><tr>
@@ -114,12 +116,13 @@
     <div class="panel reveal" id="missing-panel" style="margin-top:16px" hidden>
       <div class="panel-head"><h3 class="missing-title" id="missing-title" style="margin:0"></h3>
         <span class="sub" id="miss-count"></span>
-        <button class="btn info" data-action="export-csv-visible" style="margin-left:auto">⬇ CSV видимые</button></div>
+        <button class="btn info" data-action="export-csv-visible" style="margin-left:auto" title="Текущие колонки в текущем порядке, с учётом фильтров">⬇ CSV видимые</button></div>
       <div class="toolbar">
         <div class="search"><span class="search-ico">⌕</span><input id="miss-q" placeholder="поиск по офферам, партнёрам, условиям, вознаграждению…"></div>
         <select id="miss-cat" class="select" title="Категория"></select>
         <select id="miss-view" class="select" title="Сохранённый вид"></select>
-        <button class="icon-btn" data-action="save-view" data-scope="missing" title="Сохранить текущий вид">💾</button>
+        <button class="icon-btn" data-action="save-view" data-scope="missing" title="Сохранить текущий вид как новый">💾</button>
+        <button class="icon-btn" data-action="views" title="Управление видами">⚙</button>
         <details class="cols"><summary>Колонки</summary><div id="miss-col-chooser" class="cols-pop"></div></details>
         <button class="btn outline" data-action="miss-reset">Сбросить фильтры</button>
       </div>
@@ -160,7 +163,14 @@
   </div>
 </div>
 
-<!-- modal: сравнение -->
+<div class="modal" id="views-modal">
+  <div class="modal-box">
+    <div class="modal-head"><h3>Сохранённые виды</h3><button class="icon-btn" data-action="close-modal">✕</button></div>
+    <div class="modal-body" id="views-body"></div>
+    <div class="modal-foot"><button class="btn ghost" data-action="close-modal">Закрыть</button></div>
+  </div>
+</div>
+
 <div class="modal" id="compare-modal">
   <div class="modal-box wide">
     <div class="modal-head"><h3>Сравнение офферов</h3>
@@ -172,6 +182,6 @@
 </div>
 
 <div class="toasts" id="toasts"></div>
-<script src="app.js?v=20261227"></script>
+<script src="app.js?v=20261228"></script>
 </body>
 </html>

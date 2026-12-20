@@ -24,6 +24,7 @@ const PRESETS = {
   full:COLS.map(c=>c.k),
   legal:['offer_name','advertiser_name','advertiser_inn','erid','promo_code','partner_url'],
 };
+const PRESET_LABELS = {default:'базовый', full:'полный', legal:'юридический'};
 const MISS_DEFAULT = ['offer_name','partner_name','advertiser_name','reward_info','category','erid'];
 const HUES = ['#5865f2','#4cc9f0','#3ddc84','#ffb454','#ff5ca8','#ff5c5c','#a78bfa','#22d3ee'];
 const SEARCH_KEYS = ['offer_name','partner_name','description','conditions','reward_info','category','advertiser_name','erid','promo_code'];
@@ -139,10 +140,77 @@ async function pollRuns(){
   if (running.length) setTimeout(pollRuns, 2000);
 }
 
-/* ---------- saved views + column choosers ---------- */
+/* ---------- columns order (единый источник истины) ---------- */
+const colsOf = sc => sc === 'offers' ? S.cols : S.mcols;
+const orderedCols = sc => colsOf(sc).map(k => COLS.find(c => c.k === k)).filter(Boolean);
+function setCols(sc, next){
+  const clean = next.filter(k => COLS.some(c => c.k === k));
+  const final = clean.length ? clean : ['offer_name'];
+  if (sc === 'offers'){ S.cols = final; localStorage.setItem('cols', JSON.stringify(final)); renderChooser('offers'); renderOffers(); }
+  else { S.mcols = final; localStorage.setItem('mcols', JSON.stringify(final)); renderChooser('missing'); renderMissing(); }
+}
+function chooserOrder(sc){
+  const sel = colsOf(sc);
+  return [...sel.filter(k => COLS.some(c => c.k === k)), ...COLS.map(c => c.k).filter(k => !sel.includes(k))];
+}
+function reorderCols(sc, key, toIndex){
+  const order = chooserOrder(sc);
+  const from = order.indexOf(key);
+  if (from < 0 || toIndex < 0 || toIndex >= order.length || from === toIndex) return;
+  order.splice(toIndex, 0, order.splice(from, 1)[0]);
+  const sel = new Set(colsOf(sc));
+  setCols(sc, order.filter(k => sel.has(k)));
+}
+function renderChooser(sc){
+  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
+  const sel = colsOf(sc);
+  box.innerHTML = chooserOrder(sc).map(k => {
+    const c = COLS.find(x => x.k === k);
+    return `<label class="chk col-item" draggable="true" data-col="${k}"><span class="grip">⠿</span>
+      <input type="checkbox" data-colchk="${sc}" data-col="${k}" ${sel.includes(k)?'checked':''}>
+      <span class="col-l">${c.l}</span>
+      <span class="col-moves">
+        <button class="col-move" data-action="col-move" data-scope="${sc}" data-col="${k}" data-dir="-1" title="Выше">▲</button>
+        <button class="col-move" data-action="col-move" data-scope="${sc}" data-col="${k}" data-dir="1" title="Ниже">▼</button>
+      </span></label>`;
+  }).join('');
+}
+function commitChooser(sc){
+  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
+  const order = [...box.querySelectorAll('.col-item')].map(x => x.dataset.col);
+  const checked = new Set([...box.querySelectorAll('input:checked')].map(x => x.dataset.col));
+  setCols(sc, order.filter(k => checked.has(k)));
+}
+function bindChooser(sc){
+  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
+  let drag = null;
+  box.addEventListener('dragstart', e => {
+    const it = e.target.closest('.col-item'); if (!it) return;
+    drag = it.dataset.col; it.classList.add('dragging');
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', drag);
+  });
+  box.addEventListener('dragend', () => { box.querySelectorAll('.col-item').forEach(x => x.classList.remove('dragging','over')); drag = null; });
+  box.addEventListener('dragover', e => {
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    const it = e.target.closest('.col-item');
+    box.querySelectorAll('.col-item').forEach(x => x.classList.toggle('over', x === it && x.dataset.col !== drag));
+  });
+  box.addEventListener('drop', e => {
+    e.preventDefault();
+    const it = e.target.closest('.col-item'); const key = drag || e.dataTransfer.getData('text/plain');
+    if (!it || !key) return;
+    const order = [...box.querySelectorAll('.col-item')].map(x => x.dataset.col);
+    reorderCols(sc, key, order.indexOf(it.dataset.col));
+    drag = null;
+  });
+}
+
+/* ---------- saved views ---------- */
 const viewsKey = sc => 'views_' + sc;
 const getViews = sc => { try { return JSON.parse(localStorage.getItem(viewsKey(sc)) || '{}'); } catch { return {}; } };
-const colsOf = sc => sc === 'offers' ? S.cols : S.mcols;
+const setViews = (sc, v) => localStorage.setItem(viewsKey(sc), JSON.stringify(v));
+const viewLabel = val => val.startsWith('u:') ? val.slice(2) : (PRESET_LABELS[val] || val);
 function renderViewSelect(sc){
   const sel = sc === 'offers' ? $('#offer-view') : $('#miss-view');
   const v = getViews(sc);
@@ -152,60 +220,74 @@ function renderViewSelect(sc){
 }
 function applyView(sc, val){
   const cols = val.startsWith('u:') ? (getViews(sc)[val.slice(2)] || PRESETS.default) : (PRESETS[val] || PRESETS.default);
-  if (sc === 'offers'){ S.cols = [...cols]; S.view = val; localStorage.setItem('cols', JSON.stringify(S.cols)); localStorage.setItem('view', val); renderChooser('offers'); renderOffers(); }
-  else { S.mcols = [...cols]; S.mview = val; localStorage.setItem('mcols', JSON.stringify(S.mcols)); localStorage.setItem('mview', val); renderChooser('missing'); renderMissing(); }
+  if (sc === 'offers'){ S.view = val; localStorage.setItem('view', val); }
+  else { S.mview = val; localStorage.setItem('mview', val); }
+  setCols(sc, [...cols]);
   renderViewSelect(sc);
+  if ($('#views-modal').classList.contains('open')) renderViews();
 }
 function saveView(sc){
-  const name = prompt('Название вида (сохранит набор и порядок колонок):'); if (!name) return;
-  const v = getViews(sc); v[name] = [...colsOf(sc)];
-  localStorage.setItem(viewsKey(sc), JSON.stringify(v));
+  const name = (prompt('Название вида (сохранит набор и порядок колонок):') || '').trim();
+  if (!name) return;
+  const v = getViews(sc);
+  if (v[name] && !confirm(`Вид «${name}» уже есть. Перезаписать?`)) return;
+  v[name] = [...colsOf(sc)];
+  setViews(sc, v);
   if (sc === 'offers'){ S.view = 'u:' + name; localStorage.setItem('view', S.view); }
   else { S.mview = 'u:' + name; localStorage.setItem('mview', S.mview); }
-  renderViewSelect(sc); toast('Вид сохранён', 'ok');
+  renderViewSelect(sc);
+  if ($('#views-modal').classList.contains('open')) renderViews();
+  toast('Вид сохранён', 'ok');
 }
-function chooserOrder(sc){
-  const sel = colsOf(sc);
-  return [...sel.filter(k => COLS.some(c => c.k === k)), ...COLS.map(c => c.k).filter(k => !sel.includes(k))];
+function overwriteView(sc, name){
+  if (!confirm(`Перезаписать вид «${name}» текущим набором и порядком колонок?`)) return;
+  const v = getViews(sc); v[name] = [...colsOf(sc)]; setViews(sc, v);
+  if (sc === 'offers'){ S.view = 'u:' + name; localStorage.setItem('view', S.view); }
+  else { S.mview = 'u:' + name; localStorage.setItem('mview', S.mview); }
+  renderViewSelect(sc); renderViews(); toast('Вид обновлён', 'ok');
 }
-function renderChooser(sc){
-  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
-  const sel = colsOf(sc);
-  box.innerHTML = chooserOrder(sc).map(k => {
-    const c = COLS.find(x => x.k === k);
-    return `<label class="chk col-item" draggable="true" data-col="${k}"><span class="grip">⠿</span>
-      <input type="checkbox" data-colchk="${sc}" data-col="${k}" ${sel.includes(k)?'checked':''}><span>${c.l}</span></label>`;
+function renameView(sc, old){
+  const nn = (prompt('Новое название:', old) || '').trim();
+  if (!nn || nn === old) return;
+  const v = getViews(sc);
+  if (v[nn]) { toast('Вид с таким названием уже есть', 'warn'); return; }
+  const out = {};
+  Object.keys(v).forEach(k => { out[k === old ? nn : k] = v[k]; });
+  setViews(sc, out);
+  const cur = sc === 'offers' ? S.view : S.mview;
+  if (cur === 'u:' + old){
+    const nv = 'u:' + nn;
+    if (sc === 'offers'){ S.view = nv; localStorage.setItem('view', nv); }
+    else { S.mview = nv; localStorage.setItem('mview', nv); }
+  }
+  renderViewSelect(sc); renderViews(); toast('Переименовано', 'ok');
+}
+function deleteView(sc, name){
+  if (!confirm(`Удалить вид «${name}»?`)) return;
+  const v = getViews(sc); delete v[name]; setViews(sc, v);
+  const cur = sc === 'offers' ? S.view : S.mview;
+  if (cur === 'u:' + name) applyView(sc, 'default');
+  renderViewSelect(sc); renderViews(); toast('Вид удалён', 'ok');
+}
+function renderViews(){
+  const scopes = [['offers','Офферы'], ['missing','Аналитика']];
+  $('#views-body').innerHTML = scopes.map(([sc, label]) => {
+    const v = getViews(sc); const names = Object.keys(v);
+    const cur = sc === 'offers' ? S.view : S.mview;
+    return `<div class="view-scope">
+      <div class="view-scope-h">${label}<span class="sub">текущий: ${esc(viewLabel(cur))}</span>
+        <button class="btn ghost" data-action="save-view" data-scope="${sc}" style="margin-left:auto">＋ Сохранить текущий</button></div>`
+      + (names.length ? names.map(n => `<div class="view-row">
+          <span class="view-name">${esc(n)}</span><span class="sub">${v[n].length} кол.</span>
+          <button class="btn ghost" data-action="apply-view" data-scope="${sc}" data-name="${esc(n)}">Применить</button>
+          <button class="icon-btn" data-action="overwrite-view" data-scope="${sc}" data-name="${esc(n)}" title="Перезаписать текущими колонками">⟳</button>
+          <button class="icon-btn" data-action="rename-view" data-scope="${sc}" data-name="${esc(n)}" title="Переименовать">✎</button>
+          <button class="icon-btn" data-action="delete-view" data-scope="${sc}" data-name="${esc(n)}" title="Удалить">🗑</button>
+        </div>`).join('') : '<p class="hint">Сохранённых видов пока нет.</p>')
+      + '</div>';
   }).join('');
 }
-function commitChooser(sc){
-  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
-  const order = [...box.querySelectorAll('.col-item')].map(x => x.dataset.col);
-  const checked = new Set([...box.querySelectorAll('input:checked')].map(x => x.dataset.col));
-  const next = order.filter(k => checked.has(k));
-  if (sc === 'offers'){ S.cols = next.length ? next : ['offer_name']; localStorage.setItem('cols', JSON.stringify(S.cols)); renderOffers(); }
-  else { S.mcols = next.length ? next : ['offer_name']; localStorage.setItem('mcols', JSON.stringify(S.mcols)); renderMissing(); }
-}
-function bindChooser(sc){
-  const box = sc === 'offers' ? $('#col-chooser') : $('#miss-col-chooser');
-  let drag = null;
-  box.addEventListener('dragstart', e => { const it = e.target.closest('.col-item'); if (!it) return;
-    drag = it.dataset.col; it.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
-  box.addEventListener('dragend', () => { box.querySelectorAll('.col-item').forEach(x => x.classList.remove('dragging','over')); drag = null; });
-  box.addEventListener('dragover', e => { e.preventDefault(); const it = e.target.closest('.col-item');
-    box.querySelectorAll('.col-item').forEach(x => x.classList.toggle('over', x === it && x.dataset.col !== drag)); });
-  box.addEventListener('drop', e => {
-    e.preventDefault(); const it = e.target.closest('.col-item'); if (!it || !drag) return;
-    const order = [...box.querySelectorAll('.col-item')].map(x => x.dataset.col);
-    const from = order.indexOf(drag), to = order.indexOf(it.dataset.col);
-    if (from < 0 || to < 0 || from === to) return;
-    order.splice(to, 0, order.splice(from, 1)[0]);
-    const sel = new Set(colsOf(sc));
-    const next = order.filter(k => sel.has(k));
-    if (sc === 'offers'){ S.cols = next; localStorage.setItem('cols', JSON.stringify(next)); renderChooser('offers'); renderOffers(); }
-    else { S.mcols = next; localStorage.setItem('mcols', JSON.stringify(next)); renderChooser('missing'); renderMissing(); }
-    drag = null;
-  });
-}
+function openViews(){ renderViews(); openModal('#views-modal'); }
 
 /* ---------- offers ---------- */
 async function loadOfferFilter(){
@@ -223,7 +305,7 @@ const visibleOffers = () => [...S.offers].sort((a,b) => cmp(a,b,S.sort.k,S.sort.
 function renderOffers(){
   const os = visibleOffers();
   $('#offer-count').textContent = os.length + ' записей';
-  const cols = COLS.filter(c => S.cols.includes(c.k));
+  const cols = orderedCols('offers');
   const allSel = os.length > 0 && os.every(o => S.sel.has(o.id));
   $('#offer-head').innerHTML = `<tr><th><input type="checkbox" data-selectall="offers" ${allSel?'checked':''}></th>` +
     cols.map(c => `<th class="sortable" data-action="sort" data-k="${c.k}">${c.l}${S.sort.k===c.k?(S.sort.dir>0?' ↑':' ↓'):''}</th>`).join('') + '<th class="ta-r"></th></tr>';
@@ -309,7 +391,7 @@ function visibleMissing(){
 function renderMissing(){
   const rows = visibleMissing();
   $('#miss-count').textContent = `${rows.length} из ${S.missingAll.length}`;
-  const cols = COLS.filter(c => S.mcols.includes(c.k));
+  const cols = orderedCols('missing');
   const allSel = rows.length > 0 && rows.every(o => S.sel.has(o.id));
   $('#miss-head').innerHTML = `<tr><th><input type="checkbox" data-selectall="missing" ${allSel?'checked':''}></th>` +
     cols.map(c => `<th class="sortable" data-action="sort-miss" data-k="${c.k}">${c.l}${S.msort.k===c.k?(S.msort.dir>0?' ↑':' ↓'):''}</th>`).join('') + '<th class="ta-r"></th></tr>';
@@ -336,14 +418,15 @@ function renderChart(rows){
 function exportVisible(){
   const rows = visibleMissing();
   if (!rows.length) { toast('Нечего экспортировать', 'warn'); return; }
-  const head = ['Конкурент','Оффер','Партнёр','Рекламодатель','ИНН','erid','Категория','Вознаграждение','URL партнёра','Источник'];
+  const cols = orderedCols('missing');
+  const head = ['Конкурент', ...cols.map(c => c.l)];
   const lines = [head.map(csvCell).join(';')];
-  rows.forEach(o => lines.push([S.missingName,o.offer_name,o.partner_name,o.advertiser_name,o.advertiser_inn,o.erid,o.category,o.reward_info,o.partner_url,o.source_url].map(csvCell).join(';')));
+  rows.forEach(o => lines.push([S.missingName, ...cols.map(c => o[c.k] ?? '')].map(csvCell).join(';')));
   const blob = new Blob(['\ufeff' + lines.join('\r\n')], {type:'text/csv;charset=utf-8'});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = `missing_${S.missingComp||'all'}.csv`; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  toast('Экспортировано строк: ' + rows.length, 'ok');
+  toast(`Экспортировано: ${rows.length} строк, ${cols.length} колонок`, 'ok');
 }
 
 /* ---------- drawer / modals ---------- */
@@ -484,7 +567,18 @@ document.addEventListener('click', async e => {
     else if (a==='sort-sum'){ const k=b.dataset.k; S.sumSort = S.sumSort.k===k ? {k,dir:-S.sumSort.dir} : {k,dir:1}; renderSummary(); }
     else if (a==='filter-cat'){ S.mcat = S.mcat===b.dataset.cat ? '' : b.dataset.cat; $('#miss-cat').value = S.mcat; renderMissing(); }
     else if (a==='miss-reset'){ S.mq=''; S.mcat=''; $('#miss-q').value=''; $('#miss-cat').value=''; S.msort={k:'offer_name',dir:1}; renderMissing(); }
+    else if (a==='col-move'){
+      e.preventDefault();
+      const sc = b.dataset.scope, key = b.dataset.col, dir = +b.dataset.dir;
+      const order = chooserOrder(sc);
+      reorderCols(sc, key, Math.max(0, Math.min(order.length-1, order.indexOf(key)+dir)));
+    }
+    else if (a==='views') openViews();
     else if (a==='save-view') saveView(b.dataset.scope);
+    else if (a==='apply-view'){ applyView(b.dataset.scope, 'u:' + b.dataset.name); closeModals(); toast('Вид применён','ok'); }
+    else if (a==='overwrite-view') overwriteView(b.dataset.scope, b.dataset.name);
+    else if (a==='rename-view') renameView(b.dataset.scope, b.dataset.name);
+    else if (a==='delete-view') deleteView(b.dataset.scope, b.dataset.name);
     else if (a==='open-offer') openDrawer(id,'card');
     else if (a==='edit-offer') openDrawer(id,'edit');
     else if (a==='del-offer') delOfferOptimistic(id);
