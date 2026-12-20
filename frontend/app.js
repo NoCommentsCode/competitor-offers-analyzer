@@ -400,7 +400,8 @@ function renderMissing(){
     return `<tr class="reveal" style="animation-delay:${Math.min(i,20)*20}ms">
       <td><input type="checkbox" data-select="${o.id}" ${S.sel.has(o.id)?'checked':''}></td>${cells}
       <td class="ta-r"><button class="icon-btn" data-action="open-offer" data-id="${o.id}" title="Просмотр">👁</button>
-        <button class="btn ghost" data-action="closest" data-id="${o.id}">≈ наш</button></td></tr>`;
+        <button class="btn ghost" data-action="closest" data-id="${o.id}" title="Найти наш похожий (LLM)">≈ наш</button>
+        <button class="icon-btn" data-action="closest-force" data-id="${o.id}" title="Перепроверить заново">⟳</button></td></tr>`;
   }).join('') || '<tr><td colspan="20" class="hint">Ничего не найдено — сбрось фильтры или измени запрос.</td></tr>';
   renderChart(rows);
   updateBulk();
@@ -586,7 +587,20 @@ document.addEventListener('click', async e => {
     else if (a==='bulk-hide') bulkHideOptimistic();
     else if (a==='bulk-clear'){ S.sel.clear(); renderOffers(); if (!$('#missing-panel').hidden) renderMissing(); updateBulk(); }
     else if (a==='compare') openCompare();
-    else if (a==='closest'){ const r=await api('/api/analytics/closest?offer_id='+id); toast('Ближайший наш (score '+r.score+'): '+r.offer.offer_name,'ok'); openCompare([id, r.offer.id], String(r.score)); }
+    else if (a==='closest' || a==='closest-force'){
+      const force = a==='closest-force';
+      const r = await api('/api/analytics/closest?offer_id=' + id + (force ? '&force=true' : ''));
+      const labels = {same_offer:'Тот же оффер', same_product_different_terms:'Тот же продукт, другие условия',
+                      different:'Разные офферы', unverified:'Без проверки LLM'};
+      const label = labels[r.verdict] || r.verdict;
+      if (!r.offer){
+        toast(`Похожего нашего нет: ${r.reason || 'разные бренды/продукты'}`, 'warn');
+        return;
+      }
+      toast(`${label} (${r.score}) — ${r.offer.offer_name}${r.reason ? ' · ' + r.reason : ''}`,
+            r.verdict === 'different' ? 'warn' : 'ok');
+      openCompare([id, r.offer.id], `${label} · похожесть ${r.score}${r.reason ? ' · ' + r.reason : ''}`);
+    }
     else if (a==='load-missing') loadMissing(id, b.dataset.name);
     else if (a==='export-csv'){ location.href = '/api/analytics/missing.csv'; }
     else if (a==='export-csv-visible') exportVisible();
