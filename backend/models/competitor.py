@@ -1,3 +1,11 @@
+"""
+ORM-модель конкурента (владельца витрин).
+
+Конкурент = бренд/домен, а не отдельный URL: один конкурент может иметь много
+витрин (showcase_urls хранит их JSON-списком). Удаление мягкое (is_deleted),
+связи с офферами и запусками каскадные.
+"""
+
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -12,6 +20,14 @@ if TYPE_CHECKING:
 
 
 class Competitor(Base):
+    """
+    Таблица competitors.
+
+    Поля: name, base_url (unique), domain (ключ группировки), showcase_urls (JSON),
+    is_active (участвует ли в сборе), is_deleted (мягкое удаление), notes,
+    created_at, last_scraped_at.
+    Связи: offers и runs с cascade="all, delete-orphan".
+    """
     __tablename__ = "competitors"
 
     id: Mapped[int] = mapped_column(primary_key=True)

@@ -1,4 +1,13 @@
-"""Прогон: python -m scripts.test_scraper [url ...] [--headed] [--save-db] [--dom] [--llm] [--popups] [--limit N]"""
+"""
+CLI-сбор витрин: отладка сборщика и наполнение БД без веб-интерфейса.
+
+Флаги: --headed (видимый браузер), --save-db (API-офферы в БД), --llm (извлечение
+карточек), --popups (обход попапов), --limit N, --remap (пересобрать маппинг),
+--dom (принудительно DOM-режим).
+
+Прогон: python -m scripts.test_scraper [url ...] [--headed] [--save-db] [--dom] [--llm] [--popups] [--limit N]
+"""
+
 import argparse
 import asyncio
 import json
@@ -11,6 +20,9 @@ DEFAULT_URLS = ["https://ris.promo/", "https://feed.giftclick.ru/", "https://lov
 
 
 async def get_or_create_competitor(session, url):
+    """
+    Создает сущность конкурента или ищет в БД существующего по url.
+    """
     from sqlalchemy import select
     from backend.models import Competitor
     comp = await session.scalar(select(Competitor).where(Competitor.base_url == url))
@@ -23,6 +35,9 @@ async def get_or_create_competitor(session, url):
 
 
 async def save_to_db(url, mapped, raw):
+    """
+    Сохраняет API-офферы (маппинг уже применён) и печатает счётчики новых/обновлённых.
+    """
     from backend.database import SessionLocal, init_db
     from backend.llm.schemas import CompetitorOffer
     from backend.services.offer_service import upsert_offer
@@ -39,6 +54,9 @@ async def save_to_db(url, mapped, raw):
 
 
 async def save_cards_llm(url, cards, limit=0):
+    """
+    Извлекает поля из DOM-карточек через LLM и сохраняет; печатает прогресс и ошибки.
+    """
     from backend.database import SessionLocal, init_db
     from backend.llm.client import extract_offer
     from backend.services.offer_service import upsert_offer
@@ -60,6 +78,9 @@ async def save_cards_llm(url, cards, limit=0):
 
 
 async def save_popups_llm(url, popups, limit=0):
+    """
+    Извлекает поля из попапов и обогащает существующие строки по match_name.
+    """
     from backend.database import SessionLocal, init_db
     from backend.llm.client import extract_offer
     from backend.services.offer_service import upsert_offer
@@ -83,6 +104,10 @@ async def save_popups_llm(url, popups, limit=0):
 
 
 async def main(urls, headless, save_db, force_dom, llm, popups, limit, remap):
+    """
+    Последовательно обходит указанные витрины, печатает сводку метрик и при
+    соответствующих флагах сохраняет данные в БД.
+    """
     for url in urls:
         print(f"\n=== {url} ===")
         res = await scrape_showcase(url, headless=headless, force_dom=force_dom,
@@ -101,6 +126,10 @@ async def main(urls, headless, save_db, force_dom, llm, popups, limit, remap):
 
 
 async def _get_comp(session, url):
+    """
+    Получает конкурента через единую точку get_or_create_competitor — чтобы CLI и
+    веб не расходились в идентификации конкурентов.
+    """
     from backend.services.competitor_service import get_or_create_competitor
     return await get_or_create_competitor(session, url)
 

@@ -1,4 +1,12 @@
-"""Запуски сборщика: создание, список, фоновое исполнение с остановкой и прогрессом."""
+"""
+Оркестрация запусков сборщика: запись запуска, фоновое исполнение, остановка.
+
+Критичная деталь для Windows: Playwright требует ProactorEventLoop для
+subprocess, а uvicorn (особенно с --reload) может использовать SelectorEventLoop.
+Поэтому сам сбор выполняется в отдельном потоке с собственным циклом событий —
+это делает запуск независимым от того, как поднят веб-сервер.
+"""
+
 import asyncio
 import sys
 import traceback
@@ -15,7 +23,9 @@ from scraper.playwright_scraper import scrape_showcase
 
 
 async def create_run(session: AsyncSession, competitor_id: int) -> ScrapeRun:
-    """Создаёт запись о запуске (pending; роутер переведёт в running)."""
+    """
+    Создаёт запись запуска со статусом pending (роутер переведёт её в running).
+    """
     run = ScrapeRun(competitor_id=competitor_id, status="pending")
     session.add(run)
     await session.commit()
@@ -24,6 +34,9 @@ async def create_run(session: AsyncSession, competitor_id: int) -> ScrapeRun:
 
 
 async def list_runs(session: AsyncSession, competitor_id: int | None = None, limit: int = 20) -> list[ScrapeRun]:
+    """
+    История запусков, новые первыми; опционально по конкретному конкуренту.
+    """
     stmt = select(ScrapeRun).order_by(ScrapeRun.id.desc()).limit(limit)
     if competitor_id is not None:
         stmt = stmt.where(ScrapeRun.competitor_id == competitor_id)
@@ -31,7 +44,13 @@ async def list_runs(session: AsyncSession, competitor_id: int | None = None, lim
 
 
 def _scrape_blocking(url: str, **kw):
-    """Скрейп в отдельном потоке с собственным loop: Proactor на Windows независимо от uvicorn."""
+    """
+    Синхронная обёртка: выполняет scrape_showcase в новом цикле событий.
+
+    На Windows создаёт ProactorEventLoop, на других ОС — new_event_loop.
+    Вызывается через asyncio.to_thread, поэтому не блокирует основной loop сервера
+    и не наследует его политику циклов.
+    """
     loop = asyncio.ProactorEventLoop() if sys.platform == "win32" else asyncio.new_event_loop()
     try:
         return loop.run_until_complete(scrape_showcase(url, **kw))
@@ -40,6 +59,17 @@ def _scrape_blocking(url: str, **kw):
 
 
 async def execute_run(run_id: int, competitor_id: int, *, popups=False, llm=False, limit=0, remap=False, headed=False):
+    """
+    Фоновое исполнение запуска: сбор → сохранение → метрики → статус.
+
+    Регистрирует ключ в scraper.control (прогресс/остановка), запускает сбор в
+    отдельном потоке, затем сохраняет результат: API-офферы через ingest.save_api
+    или DOM-офферы через ingest.save_dom (попап приоритетнее карточки).
+    Заполняет метрики ScrapeRun; статус success либо stopped (если была остановка).
+    При исключении — failed, полный traceback в error_log и в консоль сервера.
+    Всегда проставляет finished_at, обновляет competitor.last_scraped_at и
+    снимает ключ из control.
+    """
     key = str(run_id)
     control.start(key)
     async with SessionLocal() as s:

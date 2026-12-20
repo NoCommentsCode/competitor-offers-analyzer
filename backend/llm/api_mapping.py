@@ -1,4 +1,12 @@
-"""LLM один раз выводит маппинг JSON-путей конкурента на нашу схему. Значения не генерирует."""
+"""
+LLM-«компилятор» маппинга API конкурента на нашу схему.
+
+Вместо хардкода путей под каждый сайт модель один раз смотрит на 2–3 сырых
+объекта оффера и возвращает JSON-пути для каждого целевого поля. Значения она
+не генерирует — только пути, поэтому галлюцинации в данных невозможны.
+Результат валидируется и кэшируется на домен.
+"""
+
 import json
 
 import instructor
@@ -9,6 +17,10 @@ from backend.config import settings
 
 
 class ApiMapping(BaseModel):
+    """
+    Схема маппинга: для каждого целевого поля — список JSON-путей в порядке
+    приоритета (пустой список означает «источника нет»).
+    """
     offer_name: list[str] = Field(default_factory=list)
     partner_name: list[str] = Field(default_factory=list)
     description: list[str] = Field(default_factory=list)
@@ -25,6 +37,11 @@ class ApiMapping(BaseModel):
     cta_text: list[str] = Field(default_factory=list)
 
 
+"""
+Инструкция построения маппинга: пути должны существовать в примерах,
+заголовок нельзя подставлять в promo_code/cta_text/reward_info, при отсутствии
+источника — пустой список; подсказка про CTA внутри JSON-строки exchangeCjm.
+"""
 SYS = """Ты строишь маппинг полей API оффервол-конкурента на целевую схему.
 Тебе дают 2-3 сырых JSON-объекта оффера. Для каждого целевого поля верни СПИСОК JSON-путей
 (через точку, массивы как [0]) в порядке приоритета. Пути ДОЛЖНЫ существовать в примерах.
@@ -40,6 +57,12 @@ image_url=URL картинки; cta_text=текст кнопки (может л�
 
 
 def infer_api_mapping(samples: list[dict]) -> dict:
+    """
+    Вызывает LLM и возвращает маппинг полей по примерам сырых офферов.
+
+    Примеры обрезаются до 2500 символов каждый, чтобы уложиться в контекст.
+    Результат — model_dump() схемы ApiMapping (dict поле → список путей).
+    """
     client = instructor.from_openai(
         OpenAI(base_url=settings.ollama_base_url, api_key=settings.ollama_api_key,
                timeout=120.0, max_retries=0),

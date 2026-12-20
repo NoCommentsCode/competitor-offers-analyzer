@@ -1,4 +1,12 @@
-"""API-first сбор витрин + остановка/прогресс. Артефакты: debug_html/<домен>/."""
+"""
+Оркестратор сбора одной витрины: API-first, DOM-fallback, артефакты и метрики.
+
+Открывает страницу в Playwright со stealth-настройками, слушает сетевые ответы
+(сниффер JSON) и новые вкладки, пробует API-режим; если офферы в JSON не найдены —
+проходит стартовый экран, скроллит, собирает карточки и обходит попапы.
+Все шаги уважают кооперативную остановку и репортят прогресс.
+"""
+
 import asyncio
 import json
 import re
@@ -15,6 +23,10 @@ from scraper.intro_handler import dismiss_intro_overlay, pass_intro
 from scraper.popup_handler import crawl_popups
 from scraper.scroll_handler import scroll_until_all_loaded
 
+"""
+DEBUG_DIR: корень артефактов (debug_html/<домен>/).
+VIEWPORT и UA: реалистичные параметры браузера — часть stealth-режима.
+"""
 DEBUG_DIR = BASE_DIR / "debug_html"
 VIEWPORT = {"width": 1366, "height": 900}
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -22,12 +34,30 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 
 
 def _slug(url: str) -> str:
+    """
+    Имя каталога артефактов из домена URL (безопасные символы).
+    """
     return re.sub(r"[^a-z0-9.-]", "_", (urlparse(url).netloc or url).lower())
 
 
 async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bool = True,
                           force_dom: bool = False, collect_popups: bool = False,
                           popup_limit: int = 0, remap: bool = False, run_key=None) -> dict:
+    """
+    Собирает витрину и возвращает результат вместе с метриками.
+
+    Запускает Chromium (флаг --disable-blink-features=AutomationControlled), создаёт
+    контекст с UA/locale и init-скриптом, скрывающим navigator.webdriver.
+    Обработчик новых вкладок запоминает URL и закрывает их; сниффер ответов
+    сохраняет JSON-кандидаты, отмечает капчу и пишет net_*.json.
+    Ветка API: ждёт появления JSON с офферами, дожимает скроллом scroll-пагинацию,
+    применяет try_api_mode. Ветка DOM: intro → dismiss overlay → скролл → карточки →
+    обход попапов → повторная попытка API по накопленным ответам.
+    Сохраняет артефакты (page.html, скриншот, cards/, popups/, offers_api.json,
+    offers_mapped.json, metrics.json), при ошибке — error.png и текст в metrics.
+    Возвращает {metrics, cards, popups, api_raw, api_mapped}; metrics включает
+    mode, счётчики, captcha_detected, stopped, duration_s.
+    """
     started = time.monotonic()
     out_dir = DEBUG_DIR / _slug(url)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -42,6 +72,9 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
     api = None
 
     def _save_json(name, data):
+        """
+        Пишет JSON-артефакт в каталог запуска (utf-8, ensure_ascii=False).
+        """
         (out_dir / name).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
     async with async_playwright() as p:
@@ -52,6 +85,10 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
         page = await context.new_page()
 
         def _on_new_page(new_page):
+            """
+            Обработчик события context "page": ждёт загрузку, запоминает URL партнёрской
+            вкладки в метриках и закрывает её, чтобы остаться на витрине.
+            """
             async def _handle():
                 try:
                     await new_page.wait_for_load_state("domcontentloaded", timeout=5000)
@@ -66,6 +103,10 @@ async def scrape_showcase(url: str, *, headless: bool = True, save_artifacts: bo
         context.on("page", _on_new_page)
 
         async def _on_response(resp):
+            """
+            Сниффер сетевых ответов: отмечает капчу, отбирает JSON не из аналитики,
+            парсит и складывает в captured, пишет net_*.json (лимит 60 файлов).
+            """
             try:
                 if "smartcaptcha" in resp.url:
                     metrics["captcha_detected"] = True

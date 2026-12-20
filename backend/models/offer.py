@@ -1,3 +1,11 @@
+"""
+ORM-модель оффера — основная сущность системы.
+
+Хранит извлечённые поля (название, партнёр, условия, вознаграждение,
+рекламодатель/ИНН/erid и др.), сырой источник (raw_html: HTML попапа/карточки
+или JSON API), служебные поля дедупликации и поиска, а также локи ручных правок.
+"""
+
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -11,6 +19,19 @@ if TYPE_CHECKING:
 
 
 class Offer(Base):
+    """
+    Таблица offers.
+
+    Уникальность: UniqueConstraint(competitor_id, content_hash) — один и тот же
+    оффер у конкурента не дублируется.
+    content_hash: sha256 от нормализованных названия+партнёра+URL.
+    search_text: нормализованный blob из 6 полей для регистронезависимого поиска
+    по кириллице (SQLite LIKE сам по себе регистронезависим только для ASCII).
+    manual_fields: JSON-список полей, залоченных ручными правками.
+    extraction_source: api | card | popup — откуда получены данные.
+    is_deleted: мягкое удаление; сборщик такие офферы не «воскрешает».
+    erid проиндексирован для кросс-матчинга креативов между конкурентами.
+    """
     __tablename__ = "offers"
     __table_args__ = (
         UniqueConstraint("competitor_id", "content_hash", name="uq_offer_competitor_hash"),

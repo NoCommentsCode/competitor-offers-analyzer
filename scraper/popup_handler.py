@@ -1,4 +1,12 @@
-"""Универсальная работа с попапами: поиск, раскрытие до стабильности, закрытие, обход + остановка/прогресс."""
+"""
+Универсальная работа с попапами оффера: поиск, раскрытие, захват, закрытие, обход.
+
+Попап ищется по фундаментальным свойствам веба (role=dialog/aria-modal, затем
+z-index + размер), а не по селекторам. Раскрытие «Подробнее/Да» идёт до
+стабилизации «отпечатка» контента. Обход карточек переживает перерисовку DOM:
+карточка каждый раз заново находится по нормализованному тексту.
+"""
+
 import re
 
 from playwright.async_api import Page
@@ -6,12 +14,23 @@ from playwright.async_api import Page
 from scraper import control
 from scraper.tab_handler import click_with_tab_guard
 
+"""
+Паттерны: приоритетные раскрывающие подписи; общий набор раскрывающих;
+сворачивающие (нельзя кликать — схлопнут контент); CTA (нельзя кликать —
+отправят форму/уведут); закрывающие.
+"""
 EXPAND_STRONG = re.compile(r"(подробн|развернуть|читать далее|показать всё|показать все|ещё|еще|^да$|show all|expand|details)", re.I)
 EXPAND_RE = re.compile(r"(подробн|показать|услови|ещё|еще|развернуть|читать далее|больше|more|details|show|expand|^да$)", re.I)
 COLLAPSE_RE = re.compile(r"(скрыть|свернуть|collapse|hide|less)", re.I)
 CTA_RE = re.compile(r"(получить|перейти|оформить|купить|отправить|подписаться|забрать|активировать|email|почт|войти|регистрац)", re.I)
 CLOSE_RE = re.compile(r"(закры|close|×|✕|✖)", re.I)
 
+"""
+JS_FIND_POPUP: возвращает верхний видимый диалог, иначе крупнейший overlay
+по z-index.
+JS_HAS_DIALOG: строгая проверка наличия именно модалки (для верификации закрытия).
+JS_FINGERPRINT: отпечаток контента — длина текста, число элементов, хэш HTML.
+"""
 JS_FIND_POPUP = """
 () => {
   const vis = el => { const r = el.getBoundingClientRect(); const s = getComputedStyle(el);
@@ -41,6 +60,13 @@ JS_FINGERPRINT = """
 }
 """
 
+"""
+JS_EXPAND_CANDIDATES: видимые «листья» с коротким текстом внутри попапа —
+кандидаты на раскрытие (cursor:pointer не требуем: у Tailwind hover:cursor-pointer
+без наведения курсор обычный).
+JS_CLICK_BY_TEXT: кликает элемент с точным текстом, предпочитая интерактивные,
+с fallback на любой подходящий лист.
+"""
 JS_EXPAND_CANDIDATES = """
 (el) => {
   const out = [];
@@ -77,6 +103,11 @@ JS_CLICK_BY_TEXT = """
 }
 """
 
+"""
+JS_CLICK_CLOSE: кликает закрытие по aria-label/alt/тексту (×, «Закрыть»).
+JS_CLICK_CARD: находит карточку по нормализованному тексту, скроллит к ней и
+кликает внутренний триггер (ссылку/кнопку) либо саму карточку.
+"""
 JS_CLICK_CLOSE = """
 () => {
   const re = /закры|close|×|✕|✖/i;
@@ -107,15 +138,24 @@ JS_CLICK_CARD = """
 
 
 async def find_popup(page: Page):
+    """
+    Возвращает ElementHandle верхнего попапа или None.
+    """
     handle = await page.evaluate_handle(JS_FIND_POPUP)
     return handle.as_element()
 
 
 async def _modal_gone(page: Page) -> bool:
+    """
+    True, если видимых role=dialog/aria-modal не осталось (строгая проверка закрытия).
+    """
     return not await page.evaluate(JS_HAS_DIALOG)
 
 
 async def wait_popup(page: Page, timeout_ms: int = 5000):
+    """
+    Ждёт появления попапа короткими polling-шагами; возвращает handle или None.
+    """
     for _ in range(timeout_ms // 300):
         popup = await find_popup(page)
         if popup is not None:
@@ -125,6 +165,14 @@ async def wait_popup(page: Page, timeout_ms: int = 5000):
 
 
 async def expand_popup(page: Page, popup, max_expand: int = 6) -> int:
+    """
+    Раскрывает многошаговый попап до стабилизации контента.
+
+    Каждую итерацию заново берёт верхний диалог (мог появиться вложенный), собирает
+    кандидатов, исключает уже нажатые/сворачивающие/CTA/закрывающие, приоритет —
+    «сильным» раскрывающим подписям. Кликает, ждёт, сравнивает отпечаток;
+    две итерации без изменений — стоп. Возвращает число кликов.
+    """
     prev = await popup.evaluate(JS_FINGERPRINT)
     history, steps, stagnation = set(), 0, 0
     for _ in range(max_expand):
@@ -157,6 +205,12 @@ async def expand_popup(page: Page, popup, max_expand: int = 6) -> int:
 
 
 async def close_popup(page: Page) -> bool:
+    """
+    Закрывает попап: кнопка закрытия → Escape → клик по оверлею (5,5).
+
+    Успех проверяется исчезновением именно диалога, а не любого overlay —
+    иначе остаются ложные «не закрыто».
+    """
     await page.evaluate(JS_CLICK_CLOSE)
     await page.wait_for_timeout(400)
     if await _modal_gone(page):
@@ -171,6 +225,15 @@ async def close_popup(page: Page) -> bool:
 
 
 async def crawl_popups(page: Page, context, cards: list[dict], limit: int = 0, run_key=None) -> list[dict]:
+    """
+    Обходит карточки и захватывает HTML их попапов.
+
+    На каждую карточку: проверка остановки и репорт прогресса → клик с перехватом
+    вкладки (партнёрский редирект фиксируется и вкладка закрывается) → ожидание
+    попапа (или детект навигации в текущем табе с go_back) → раскрытие → захват
+    outerHTML → закрытие. Ошибки по карточке не прерывают обход.
+    Возвращает записи {index, card_key, popup_html, expand_steps, closed, tab_url, error}.
+    """
     results = []
     subset = cards[:limit] if limit else cards
     total = len(subset)

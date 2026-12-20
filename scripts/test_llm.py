@@ -1,3 +1,10 @@
+"""
+Минимальная проверка связки Ollama + Instructor на синтетическом HTML.
+
+Полезен при первичной настройке окружения: подтверждает, что модель отвечает
+и структурированный вывод валидируется.
+"""
+
 import instructor
 from openai import OpenAI
 from pydantic import BaseModel, Field

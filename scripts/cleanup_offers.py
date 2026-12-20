@@ -1,4 +1,13 @@
-"""Чистка: null у partner_url-картинок + слияние дублей по (competitor, имя). Запуск: python -m scripts.cleanup_offers"""
+"""
+Разовая чистка накопленных артефактов извлечения в БД.
+
+Зануляет partner_url, ведущие на картинки; промокоды-предложения и CTA, равные
+заголовку; сливает дубли офферов по (competitor, название), сохраняя наиболее
+богатую запись (api > popup > card) и перенося в неё непустые поля.
+
+Запуск: python -m scripts.cleanup_offers
+"""
+
 import asyncio
 import re
 from datetime import datetime
@@ -16,6 +25,9 @@ FIELDS = ("partner_name", "description", "conditions", "reward_info", "reward_am
 
 
 async def main():
+    """
+    Выполняет чистку и слияние, печатает количество исправлений и удалённых дублей.
+    """
     await init_db()
     async with SessionLocal() as s:
         rows = list(await s.scalars(select(Offer)))

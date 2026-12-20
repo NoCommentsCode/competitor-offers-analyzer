@@ -1,3 +1,11 @@
+"""
+ORM-модель запуска сборщика — источник метрик для мониторинга поломок.
+
+Каждый запуск фиксирует, сколько найдено карточек, открыто попапов, извлечено и
+сохранено офферов, сколько было редиректов и ошибок. Резкое падение метрик —
+сигнал, что конкурент сменил разметку или API.
+"""
+
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -11,7 +19,17 @@ if TYPE_CHECKING:
 
 
 class ScrapeRun(Base):
-    """Один запуск сборщика + метрики. Если offers_extracted резко упал — сигнал о поломке."""
+    """
+    Таблица scrape_runs.
+
+    Один запуск сборщика + метрики. Если offers_extracted резко упал — сигнал о поломке.
+    
+    status: pending | running | success | stopped | failed.
+    Метрики: cards_found, popups_opened, tab_redirects, offers_extracted,
+    offers_new, offers_updated, errors_count.
+    error_log: текст ошибок или полный traceback при падении.
+    started_at / finished_at — время запуска и завершения.
+    """
     __tablename__ = "scrape_runs"
 
     id: Mapped[int] = mapped_column(primary_key=True)

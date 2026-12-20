@@ -1,4 +1,12 @@
-"""Проверка LLM-извлечения на сэмплах: python -m scripts.test_llm_extract"""
+"""
+Проверка качества LLM-извлечения на реальных сэмплах из samples/.
+
+Прогоняет карточку и попап, печатает извлечённые поля, отброшенные grounding'ом
+значения и тайминг — быстрый способ оценить промпт и модель до батча.
+
+python -m scripts.test_llm_extract
+"""
+
 import json
 import time
 from pathlib import Path
@@ -13,6 +21,10 @@ SAMPLES = [
 
 
 def main():
+    """
+    Читает сэмплы (ris_card.txt / ris_popup.txt), вызывает extract_offer и печатает
+    результат в JSON с временем выполнения; отсутствующие файлы пропускает.
+    """
     for rel, source in SAMPLES:
         path = BASE_DIR / rel
         if not path.exists():

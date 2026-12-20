@@ -1,4 +1,10 @@
-"""LLM-судья: семантически сравнивает оффер конкурента с кандидатами нашей витрины."""
+"""
+LLM-судья похожести офферов: семантическая проверка кандидатов.
+
+Детерминированный матчинг даёт топ-5, но не понимает, что «Яндекс Плюс» и
+«Яндекс Музыка» — разные продукты. Судья получает цель и пронумерованных
+кандидатов и возвращает вердикт с причиной, выбирая только из переданного списка.
+"""
 import json
 from typing import Literal
 
@@ -10,6 +16,10 @@ from backend.config import settings
 
 
 class MatchVerdict(BaseModel):
+    """
+    Ответ судьи: best_index (1..N или null), verdict (same_offer /
+    same_product_different_terms / different), confidence, reason.
+    """
     best_index: int | None = Field(None, description="Номер кандидата 1..N, либо null если ни один не подходит")
     verdict: Literal['same_offer', 'same_product_different_terms', 'different'] = Field(
         description="same_offer — тот же продукт того же бренда на сопоставимых условиях; "
@@ -19,6 +29,11 @@ class MatchVerdict(BaseModel):
     reason: str = Field('', description="Короткое объяснение по-русски (до 160 символов)")
 
 
+"""
+Правила сравнения: разный бренд или разный продукт ⇒ different; тот же продукт
+с иными условиями ⇒ same_product_different_terms; игнорировать маркетинговый шум;
+выбирать только из кандидатов, не выдумывать факты.
+"""
 SYS = """Ты сравниваешь офферы офферволов. Дан целевой оффер конкурента и пронумерованные кандидаты нашей витрины.
 Определи, есть ли среди кандидатов ТОТ ЖЕ оффер.
 
@@ -34,6 +49,10 @@ SYS = """Ты сравниваешь офферы офферволов. Дан �
 
 
 def _compact(o, idx=None):
+    """
+    Упаковывает оффер в компактный словарь для промпта (название, партнёр,
+    рекламодатель, ИНН, категория, выгода, обрезанное описание).
+    """
     d = {'name': o.offer_name, 'partner': o.partner_name, 'advertiser': o.advertiser_name,
          'inn': o.advertiser_inn, 'category': o.category, 'reward': o.reward_info,
          'desc': (o.description or '')[:220]}
@@ -50,6 +69,13 @@ _client = instructor.from_openai(
 
 
 def judge_match(target, candidates: list) -> MatchVerdict | None:
+    """
+    Сравнивает целевой оффер с кандидатами через LLM.
+
+    Возвращает вердикт; при недоступности модели — None (вызывающий код откатится
+    к детерминированной оценке). Индекс вне диапазона принудительно превращается
+    в verdict="different" с best_index=None.
+    """
     if not candidates:
         return None
     payload = {'target': _compact(target),

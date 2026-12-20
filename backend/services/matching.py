@@ -1,8 +1,22 @@
-"""Детерминированный брендо-зависимый матчинг офферов: нормализация, взвешенная близость, гейты."""
+"""
+Детерминированный брендо-зависимый матчинг офферов (без LLM).
+
+Заменяет наивное посимвольное сравнение названий: русские офферы на 70% состоят
+из общего маркетингового шума («месяца», «подписка», «в подарок»), поэтому
+похожесть строк даёт ложные срабатывания. Здесь сравниваются бренд-токены
+(с транслитом и доменной нормализацией) и взвешенные по редкости токены названия,
+а разные бренды жёстко ограничены по итоговому баллу.
+"""
+
 import math
 import re
 from difflib import SequenceMatcher
 
+"""
+Словари доменных знаний: юридические формы, доменные зоны, маркетинговый шум,
+продуктовые слова (шум для бренда), канонизация категорий и таблица транслита.
+Это знания о предметной области, а не о конкретном сайте.
+"""
 LEGAL = {'ооо', 'ао', 'пао', 'зао', 'ип', 'оао', 'нао', 'ltd', 'llc', 'inc', 'gmbh', 'jsc', 'pjsc'}
 DOMAIN = {'ru', 'com', 'net', 'org', 'su', 'рф', 'io', 'app', 'pro', 'online', 'shop', 'store'}
 MARKETING = {
@@ -38,18 +52,34 @@ _TR = {'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ё':'e','ж':'zh',
 
 
 def translit(s: str) -> str:
+    """
+    Транслитерирует кириллицу в латиницу для сопоставления брендов
+    («литрес» ↔ «litres»).
+    """
     return ''.join(_TR.get(c, c) for c in s)
 
 
 def norm(s: str | None) -> str:
+    """
+    Нормализует строку: nbsp → пробел, только буквы/цифры, lower, схлопывание пробелов.
+    """
     return re.sub(r'[^a-zа-я0-9]+', ' ', (s or '').replace('\xa0', ' ').lower()).strip()
 
 
 def tokens(s: str | None) -> set[str]:
+    """
+    Токены названия без маркетингового шума и чисел — основа сравнения названий.
+    """
     return {t for t in norm(s).split() if len(t) >= 2 and t not in MARKETING and not t.isdigit()}
 
 
 def brand_tokens(*sources: str | None) -> set[str]:
+    """
+    Извлекает токены бренда из произвольных источников (партнёр, текст в скобках).
+
+    Отбрасывает юр. формы, доменные зоны, маркетинг, продуктовые слова,
+    короткие токены и хвостовые цифры («happylook.ru2» → happylook).
+    """
     out = set()
     for s in sources:
         for t in norm(s).split():
@@ -61,23 +91,43 @@ def brand_tokens(*sources: str | None) -> set[str]:
 
 
 def offer_brand(o) -> set[str]:
+    """
+    Бренд оффера: токены партнёра + содержимое скобок в названии
+    («2 месяца подписки (Литрес)» → литрес).
+    """
     paren = ' '.join(re.findall(r'\(([^)]{2,40})\)', o.offer_name or ''))
     return brand_tokens(o.partner_name, paren)
 
 
 def canon_cat(c: str | None) -> str:
+    """
+    Приводит категорию к каноническому виду (bank/финансы → finance и т.п.),
+    чтобы категории разных площадок были сравнимы.
+    """
     k = norm(c)
     return CAT_MAP.get(k, k)
 
 
 def describe(o) -> dict:
-    """Единая структура оффера для матчинга — используется и для цели, и для каталога."""
+    """
+    Единая структура оффера для матчинга: токены названия, бренд, erid, ИНН,
+    категория и нормализованное название (raw).
+
+    Используется и для цели, и для элементов каталога — гарантирует одинаковый
+    набор ключей (в частности 'raw', нужный score_pair).
+    """
     return {'offer': o, 'nt': tokens(o.offer_name), 'bt': offer_brand(o),
             'erid': o.erid, 'inn': o.advertiser_inn, 'cat': canon_cat(o.category),
             'raw': norm(o.offer_name)}
 
 
 def prepare_catalog(own_offers: list) -> dict:
+    """
+    Готовит наш каталог к массовому сравнению: items через describe + IDF по токенам.
+
+    IDF считается один раз на вызов, чтобы редкие слова (бренды, продукты) весили
+    больше шаблонных — это ускоряет и уточняет сравнение.
+    """
     items = [describe(o) for o in own_offers]
     df: dict[str, int] = {}
     for it in items:
@@ -89,6 +139,10 @@ def prepare_catalog(own_offers: list) -> dict:
 
 
 def _tok_match(a: str, b: str) -> bool:
+    """
+    Сопоставляет два бренд-токена: равенство, транслит, префикс (len>=4)
+    или посимвольная близость >= 0.86 (len>=5).
+    """
     if a == b:
         return True
     if translit(a) == translit(b):
@@ -101,6 +155,12 @@ def _tok_match(a: str, b: str) -> bool:
 
 
 def brand_sim(a: set[str], b: set[str]) -> float:
+    """
+    Близость брендов: доля сопоставленных токенов от большего множества.
+
+    Возвращает -1.0, если бренд неизвестен хотя бы у одной стороны — в этом случае
+    штраф не применяется (нечего сравнивать).
+    """
     if not a or not b:
         return -1.0  # бренд неизвестен — не штрафуем
     used, hits = set(), 0
@@ -115,6 +175,12 @@ def brand_sim(a: set[str], b: set[str]) -> float:
 
 
 def name_sim(a: set[str], b: set[str], idf: dict) -> float:
+    """
+    Взвешенная по IDF мера Дайса между токенами названий.
+
+    Редкие токены дают больший вклад, поэтому совпадение бренда/продукта важнее
+    совпадения шаблонных слов.
+    """
     if not a or not b:
         return 0.0
     w = lambda s: sum(idf.get(t, 1.5) for t in s)
@@ -123,6 +189,15 @@ def name_sim(a: set[str], b: set[str], idf: dict) -> float:
 
 
 def score_pair(target: dict, cand: dict, idf: dict) -> tuple[float, dict]:
+    """
+    Итоговая близость пары офферов и разбор факторов.
+
+    Совпадение erid → 1.0 (тот же креатив). Иначе комбинация близости названий и
+    брендов; бонусы за одинаковые ИНН (+0.10) и категорию (+0.05).
+    Жёсткий гейт: если бренды известны и не совпали — балл не выше 0.25,
+    и посимвольное сравнение не выполняется (экономия времени).
+    Возвращает (score, parts) с флагами different_brand/same_inn/same_cat.
+    """
     if target['erid'] and cand['erid'] and target['erid'] == cand['erid']:
         return 1.0, {'erid': True, 'brand': 1.0, 'name': 1.0, 'different_brand': False}
     bs = brand_sim(target['bt'], cand['bt'])
@@ -146,6 +221,12 @@ def score_pair(target: dict, cand: dict, idf: dict) -> tuple[float, dict]:
 
 
 def rank(target_offer, catalog: dict, limit: int = 5) -> list[dict]:
+    """
+    Ранжирует наш каталог по близости к целевому офферу, возвращает топ-N.
+
+    Каждый элемент: {offer, score, parts}. Используется и в missing_offers
+    (limit=1), и при формировании кандидатов для LLM-судьи (limit=5).
+    """
     t = describe(target_offer)
     scored = []
     for c in catalog['items']:

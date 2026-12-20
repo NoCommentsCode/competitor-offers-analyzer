@@ -1,8 +1,22 @@
-"""Pydantic-схемы — контракт для локальной LLM."""
+"""
+Pydantic-контракт для LLM-извлечения: какие поля и с каким смыслом модель
+обязана вернуть из HTML карточки или попапа.
+
+Описания полей (Field.description) попадают в JSON-схему и служат модели
+инструкцией — это основной рычаг качества извлечения.
+"""
+
 from pydantic import BaseModel, Field
 
 
 class CompetitorOffer(BaseModel):
+    """
+    Целевая структура оффера (16 полей).
+
+    Обязательное только offer_name; остальные Optional — модель должна возвращать
+    null, а не выдумывать значение. Отдельно разделены бренд (partner_name) и
+    юрлицо-рекламодатель (advertiser_name/inn), цена не считается вознаграждением.
+    """
     offer_name: str = Field(description="Название оффера (главный заголовок). Если не найдено — пустая строка.")
     partner_name: str | None = Field(None, description="Бренд/партнёр (часто alt логотипа). null, если нет.")
     description: str | None = Field(None, description="Суть предложения: что получает пользователь.")

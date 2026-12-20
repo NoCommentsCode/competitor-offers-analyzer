@@ -1,6 +1,12 @@
-"""API-режим: витрина отдаёт офферы JSON'ом — берём напрямую, без LLM и DOM.
-giftclick: /api/v1/feeds (все сразу), lovipodarki: /api/offers?offset&limit (пагинация),
-ris: возможно /rpc. Детектор универсальный — ищет массивы объектов, похожих на офферы."""
+"""
+API-режим сбора: если витрина отдаёт офферы JSON'ом — берём их напрямую.
+
+Три слоя: (1) детект массивов офферов в перехваченных ответах и добор пагинации;
+(2) маппинг полей — LLM строит его один раз на домен, он валидируется и
+кэшируется; (3) детерминированное применение маппинга, поэтому значения точные
+и галлюцинации невозможны. Хардкод-алиасы остаются лишь как generic-prior.
+"""
+
 import json
 import re
 from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit, urlparse
@@ -11,6 +17,11 @@ from backend.config import DATA_DIR
 HTML_FIELDS = {"description", "conditions"}
 LEGAL_SUB = {"advertiser_name": "advertiser_name", "advertiser_inn": "advertiser_inn", "erid": "erid"}
 
+"""
+SKIP_HOSTS: аналитика/капча — их JSON не рассматриваем.
+OFFER_KEY_SCORES: веса ключей для скоринга «похожести объекта на оффер»
+(включая вложенные контейнеры texts/site/images у некоторых площадок).
+"""
 SKIP_HOSTS = ("mc.yandex.ru", "google-analytics", "doubleclick", "smartcaptcha",
               "facebook", "top-fwz1.mail.ru", "yandex.ru/metrika")
 
@@ -27,11 +38,17 @@ OFFER_KEY_SCORES = {
 
 
 def _offer_score(obj: dict) -> int:
+    """
+    Суммарный вес распознанных ключей объекта — насколько он похож на оффер.
+    """
     keys = {k.lower().replace("-", "_") for k in obj}
     return sum(s for k, s in OFFER_KEY_SCORES.items() if k in keys)
 
 
 def _item_key(o: dict) -> str:
+    """
+    Стабильный ключ оффера для дедупликации: offerId/id/uuid, иначе название/JSON.
+    """
     for k in ("offerId", "offer_id", "id", "uuid"):
         if o.get(k) is not None:
             return str(o[k])
@@ -39,7 +56,12 @@ def _item_key(o: dict) -> str:
 
 
 def find_offer_arrays(node, path="$"):
-    """Рекурсивно ищет массивы >=3 объектов, похожих на офферы (score >= 4)."""
+    """
+    Рекурсивно ищет массивы >= 3 объектов со средним скорингом >= 4.
+
+    Возвращает (path, items, avg) — путь нужен, чтобы потом извлекать ту же ветку
+    из ответов пагинации.
+    """
     found = []
     if isinstance(node, list):
         objs = [x for x in node if isinstance(x, dict)]
@@ -56,7 +78,12 @@ def find_offer_arrays(node, path="$"):
 
 
 def pick_best(captured: list[dict]) -> dict | None:
-    """captured: [{url, json}]. Сливаем массивы с одного эндпоинта (scroll-пагинация) и выбираем лучший."""
+    """
+    Выбирает лучший источник офферов среди перехваченных JSON-ответов.
+
+    Сливает массивы с одного эндпоинта и пути (scroll-пагинация даёт несколько
+    ответов), дедуплицирует по ключу и ранжирует по avg_score × размер.
+    """
     groups = {}
     for cap in captured:
         for path, items, avg in find_offer_arrays(cap["json"]):
@@ -75,6 +102,9 @@ def pick_best(captured: list[dict]) -> dict | None:
 
 
 def _extract_by_path(payload, path):
+    """
+    Достаёт массив из ответа по сохранённому пути (только ключи словарей).
+    """
     node = payload
     for key in path.split(".")[1:]:
         if "[" in key or not isinstance(node, dict) or key not in node:
@@ -84,7 +114,13 @@ def _extract_by_path(payload, path):
 
 
 async def expand_pagination(context, sample_url, first_payload, path, referer):
-    """Если в URL есть offset/limit — добираем все страницы через context.request (куки браузера)."""
+    """
+    Добирает все страницы API, если в URL есть offset/limit.
+
+    Запросы идут через context.request — куки и сессия браузера (в т.ч. пройденная
+    капча) переиспользуются. Ограничения: максимум 40 страниц и 1000 офферов,
+    остановка при пустой странице или отсутствии прироста.
+    """
     parts = urlsplit(sample_url)
     q = parse_qs(parts.query)
     if "offset" not in q and "limit" not in q:
@@ -123,6 +159,9 @@ async def expand_pagination(context, sample_url, first_payload, path, referer):
 
 
 def _strip_html(s):
+    """
+    Убирает теги и схлопывает пробелы в строковых полях API (описания/условия).
+    """
     if not isinstance(s, str):
         return None
     s = re.sub(r"<[^>]+>", " ", s)
@@ -130,7 +169,12 @@ def _strip_html(s):
 
 
 def _text(v):
-    """Приводит значение к строке: dict → name/title/legalName, str → strip, иначе None."""
+    """
+    Приводит значение к строке: dict → name/title/legalName, str → strip, иначе None.
+
+    Защищает от падения Pydantic, когда API отдаёт объект вместо строки
+    (например, partner — объект с вложенным name).
+    """
     if isinstance(v, str):
         return v.strip() or None
     if isinstance(v, dict):
@@ -142,6 +186,12 @@ def _text(v):
 
 
 def _map_hardcoded(o: dict) -> dict:
+    """
+    Generic-prior маппинг по общеупотребительным ключам API.
+
+    Сознательно не содержит site-специфичных ключей: знания о конкретном источнике
+    живут в кэше маппинга, а не в коде.
+    """
     def g(*keys):
         for k in keys:
             v = o.get(k)
@@ -174,7 +224,13 @@ def _map_hardcoded(o: dict) -> dict:
 
 
 def validate_mapping(mapping: dict, samples: list[dict]) -> tuple[dict, list[str]]:
-    """Отклоняет семантически неверные пути: промокод/CTA/reward = заголовок, промокод-предложение."""
+    """
+    Отклоняет семантически неверные и мёртвые пути маппинга.
+
+    Запрещает promo_code/cta_text равные заголовку, reward_info равный заголовку
+    во всех примерах, промокод-предложение; вычищает пути, которые не резолвятся
+    ни на одном примере. Возвращает очищенный маппинг и список отклонений.
+    """
     cleaned = {k: list(v) for k, v in (mapping or {}).items()}
     dropped = []
     if not samples:
@@ -207,6 +263,13 @@ def validate_mapping(mapping: dict, samples: list[dict]) -> tuple[dict, list[str
 
 
 async def try_api_mode(context, page, captured: list[dict], remap: bool = False) -> dict | None:
+    """
+    Полный API-пайплайн: выбор источника → добор пагинации → маппинг → результат.
+
+    Маппинг берётся из кэша; при отсутствии или remap — строится LLM, валидируется
+    и сохраняется. Возвращает {source_url, pages_fetched, raw, mapped} либо None,
+    если офферы в JSON не найдены (тогда сборщик уходит в DOM-режим).
+    """
     best = pick_best(captured)
     if not best:
         return None
@@ -240,7 +303,14 @@ async def try_api_mode(context, page, captured: list[dict], remap: bool = False)
 
 
 def parse_legal(text: str | None) -> dict:
-    """'Реклама. ООО «Эдюсон», ИНН 7729779476. erid: 2RanyoLLp12' → advertiser/inn/erid."""
+    """
+    Разбирает юридическую строку: рекламодатель, ИНН, erid.
+
+    ИНН берётся только если он в тексте один: при нескольких ИНН (например,
+    в соглашении упомянуты банк и маркетплейс) не доверяем ни одному.
+    
+    'Реклама. ООО «Эдюсон», ИНН 7729779476. erid: 2RanyoLLp12' → advertiser/inn/erid.
+    """
     out = {}
     if not isinstance(text, str) or not text:
         return out
@@ -259,6 +329,9 @@ def parse_legal(text: str | None) -> dict:
 
 
 def _resolve(o, path):
+    """
+    Резолвит JSON-путь с точками и индексами ([0]) внутри объекта оффера.
+    """
     cur = o
     for part in path.split("."):
         m = re.match(r"([^\[]+)((\[\d+\])*)", part)
@@ -276,6 +349,12 @@ def _resolve(o, path):
 
 
 def _coerce(field, raw):
+    """
+    Приводит сырое значение к целевому полю по его семантике.
+
+    HTML-поля чистятся; юридические — парсятся; partner_url берётся из массива
+    ссылок и получает схему; cta_text распознаёт строковый CJM; прочее — _text.
+    """
     if raw in (None, "", [], {}):
         return None
     if field in HTML_FIELDS:
@@ -298,6 +377,12 @@ def _coerce(field, raw):
 
 
 def apply_mapping(o: dict, mapping: dict) -> dict:
+    """
+    Детерминированно применяет маппинг: берёт первое непустое значение по путям.
+
+    Поддерживает необязательный суффикс "|transform" в пути; без него преобразование
+    выбирается по типу целевого поля.
+    """
     out = {}
     for field, paths in (mapping or {}).items():
         val = None
@@ -313,6 +398,9 @@ def apply_mapping(o: dict, mapping: dict) -> dict:
 
 
 def map_api_offer(o: dict, mapping: dict | None = None) -> dict:
+    """
+    Итоговый маппинг оффера: generic-prior, перекрытый валидным LLM-маппингом.
+    """
     base = _map_hardcoded(o)
     if mapping:
         for k, v in apply_mapping(o, mapping).items():
@@ -327,10 +415,18 @@ def map_api_offer(o: dict, mapping: dict | None = None) -> dict:
 
 
 def _slug(url: str) -> str:
+    """
+    Кэш маппинга на домен: имя файла из домена, чтение/запись JSON в
+    DATA_DIR/api_mappings. Позволяет повторным запускам не вызывать LLM.
+    """
     return re.sub(r"[^a-z0-9.-]", "_", (urlparse(url).netloc or url).lower())
 
 
 def _load_mapping(url: str):
+    """
+    Кэш маппинга на домен: имя файла из домена, чтение/запись JSON в
+    DATA_DIR/api_mappings. Позволяет повторным запускам не вызывать LLM.
+    """
     p = DATA_DIR / "api_mappings" / f"{_slug(url)}.json"
     if p.exists():
         return json.loads(p.read_text(encoding="utf-8"))
@@ -338,13 +434,22 @@ def _load_mapping(url: str):
 
 
 def _save_mapping(url: str, mapping: dict):
+    """
+    Кэш маппинга на домен: имя файла из домена, чтение/запись JSON в
+    DATA_DIR/api_mappings. Позволяет повторным запускам не вызывать LLM.
+    """
     d = DATA_DIR / "api_mappings"
     d.mkdir(parents=True, exist_ok=True)
     (d / f"{_slug(url)}.json").write_text(json.dumps(mapping, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def _cjm_cta(raw):
-    """CTA = submit-кнопка из CJM: prefer CTA-глагол, иначе последний control (не ответ на вопрос)."""
+    """
+    Достаёт текст submit-кнопки из строковой CJM-схемы (JSON в строке).
+
+    Предпочитает control с CTA-глаголом, иначе берёт последний control —
+    первый часто является ответом на вопрос («Да», «6»), а не кнопкой.
+    """
     if not isinstance(raw, str):
         return None
     try:

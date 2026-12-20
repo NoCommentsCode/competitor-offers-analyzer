@@ -1,6 +1,17 @@
-"""Детерминированная проверка: значения полей должны подтверждаться исходным HTML."""
+"""
+Детерминированная защита от галлюцинаций LLM после извлечения.
+
+Проверяет, что значения полей действительно присутствуют в исходном HTML и
+семантически допустимы: URL — из href и не картинка/документ, CTA — из кнопки,
+промокод — короткий токен, а не предложение о сроке. Неподтверждённое зануляется.
+"""
+
 import re
 
+"""
+Список проверяемых полей; поля-имена (для них допустимо совпадение по токенам);
+регулярки распознавания картинок и документов-не-партнёров.
+"""
 GROUNDED_FIELDS = (
     "partner_name", "cta_text", "promo_code", "image_url", "partner_url",
     "erid", "advertiser_inn", "advertiser_name", "badge",
@@ -11,16 +22,25 @@ DOC_HINT = re.compile(r"(/pdf/|/documents/|\.pdf(\?|$))", re.I)
 
 
 def _norm(s: str) -> str:
+    """
+    Нормализация для сравнения: nbsp, кавычки-ёлочки/лапки, пробелы, lower.
+    """
     s = s.replace("\xa0", " ")
     s = re.sub(r"[«»\"'“”„`]", "", s)
     return re.sub(r"\s+", " ", s).strip().lower()
 
 
 def _href_present(html: str, url: str) -> bool:
+    """
+    Проверяет, что URL встречается именно как значение href (а не как src картинки).
+    """
     return re.search(r'href=["\']' + re.escape(url), html) is not None
 
 
 def _in_button(html: str, value: str) -> bool:
+    """
+    Проверяет, что текст встречается внутри <button> или элемента role="button".
+    """
     nv = _norm(value)
     blocks = re.findall(r"<button\b[^>]*>([\s\S]*?)</button>", html, re.I)
     blocks += re.findall(r"<[^>]*role=[\"']button[\"'][^>]*>([\s\S]*?)</", html, re.I)
@@ -31,6 +51,15 @@ def _in_button(html: str, value: str) -> bool:
 
 
 def ground_offer(offer, source_html: str):
+    """
+    Валидирует извлечённые поля по исходнику и зануляет неподтверждённые.
+
+    Для имён допускает совпадение по значимым токенам (модель может убрать кавычки).
+    Дополнительно: partner_url обязан быть href и не быть картинкой/pdf;
+    cta_text обязан быть текстом кнопки; promo_code — коротким кодом без слов о сроке.
+    offer_name не зануляется (обязательное поле), но при неподтверждении печатается
+    предупреждение. Возвращает оффер и список отброшенных полей для лога.
+    """
     hay = _norm(source_html)
     text = _norm(re.sub(r"<[^>]+>", " ", source_html))
     dropped = []

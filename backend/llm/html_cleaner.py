@@ -1,12 +1,30 @@
-"""Чистка HTML перед LLM: убираем скрипты/стили/svg/шум, оставляем текст и значимые атрибуты."""
+"""
+Подготовка HTML перед отправкой в LLM: удаление шума и лишних атрибутов.
+
+Уменьшает размер входа (важно при ограниченном контексте) и повышает точность:
+модель видит текст и значимые атрибуты (alt, src, href), а не стили и скрипты.
+"""
+
 import re
 
 from bs4 import BeautifulSoup, Comment
 
+"""
+Атрибуты, сохраняемые при чистке: alt/title/aria-label (смысл), src/href
+(источники значений для grounding), placeholder, data-offer-id.
+"""
 KEEP_ATTRS = {"alt", "title", "aria-label", "href", "src", "placeholder", "data-offer-id"}
 
 
 def clean_html(html: str, max_chars: int = 5000) -> str:
+    """
+    Чистит HTML и обрезает до лимита символов.
+
+    Удаляет script/style/svg/iframe/meta, блоки шаринга и прогресс-бары, блоки
+    согласия на рассылку и абзацы «я соглашаюсь/принимаю», HTML-комментарии.
+    Оставляет только KEEP_ATTRS, выкидывает внутренние ссылки витрины
+    (javascript:, #, /...), схлопывает пробелы.
+    """
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "svg", "path", "noscript", "iframe", "link", "meta"]):
         tag.decompose()

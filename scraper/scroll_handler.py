@@ -1,9 +1,20 @@
-"""Универсальный скролл до конца: stagnation detection + внутренний контейнер + остановка/прогресс."""
+"""
+Универсальный скролл до конца листинга с защитой от зацикливания.
+
+Работает и для бесконечного скролла, и для ленивой подгрузки: крутится, пока
+прирастают карточки, с stagnation detection. Скроллит как window, так и самый
+большой внутренний scrollable-контейнер (частый случай у SPA-витрин).
+"""
+
 from playwright.async_api import Page
 
 from scraper import control
 from scraper.card_collector import collect_step
 
+"""
+JS: находит крупнейший прокручиваемый контейнер и скроллит его, либо window,
+если внутреннего контейнера нет. Возвращает 'inner' или 'window'.
+"""
 JS_SCROLL_BOTTOM = """
 () => {
   const scrollables = [...document.querySelectorAll('*')].filter(e => {
@@ -24,6 +35,14 @@ JS_SCROLL_BOTTOM = """
 
 async def scroll_until_all_loaded(page: Page, max_iterations: int = 60, stagnation_limit: int = 3,
                                   step_wait_ms: int = 1300, run_key=None) -> dict:
+    """
+    Скроллит до исчерпания подгрузки, собирая карточки на каждом шаге.
+
+    Останавливается при отсутствии прироста N итераций подряд, по лимиту итераций
+    или по флагу остановки. Репортит прогресс. В конце возвращается наверх и
+    делает финальный сбор (для virtual scroll). Возвращает scroll_steps,
+    cards_found, card_group.
+    """
     prev, stagnation, steps = 0, 0, 0
     last_group = None
     for _ in range(max_iterations):

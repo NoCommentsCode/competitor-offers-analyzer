@@ -1,4 +1,12 @@
-"""Клиент локальной LLM: Ollama + Instructor + детерминированный grounding."""
+"""
+Клиент извлечения офферов через локальную LLM (Ollama + Instructor).
+
+Mode.JSON_SCHEMA использует structured outputs Ollama: формат гарантируется
+грамматикой, поэтому ретраи из-за невалидного JSON практически исчезают.
+Таймаут и отключённые ретраи openai-клиента дают предсказуемое поведение вместо
+«зависания», а прогресс печатается в консоль.
+"""
+
 import time
 
 import instructor
@@ -10,6 +18,10 @@ from backend.llm.html_cleaner import clean_html
 from backend.llm.prompts import EXTRACT_SYSTEM, build_extract_prompt
 from backend.llm.schemas import CompetitorOffer
 
+"""
+Instructor-обёртка над OpenAI-совместимым клиентом Ollama:
+timeout=120, max_retries=0 (ретраями управляет instructor), Mode.JSON_SCHEMA.
+"""
 _client = instructor.from_openai(
     OpenAI(
         base_url=settings.ollama_base_url,
@@ -22,6 +34,13 @@ _client = instructor.from_openai(
 
 
 def extract_offer(html: str, *, source: str = "popup", max_retries: int = 1) -> CompetitorOffer | None:
+    """
+    Извлекает структурированный оффер из HTML карточки или попапа.
+
+    Чистит HTML, отправляет запрос с temperature=0 и лимитом генерации, применяет
+    grounding и печатает тайминг/отброшенные поля. При любой ошибке возвращает None,
+    чтобы батч не падал из-за одного оффера.
+    """
     cleaned = clean_html(html)
     print(f"  ⏳ LLM: {len(cleaned)} симв. HTML, модель {settings.ollama_model}...", flush=True)
     t = time.monotonic()

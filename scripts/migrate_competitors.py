@@ -1,3 +1,11 @@
+"""
+Миграция к модели «конкурент = домен»: добавляет колонки и сливает дубли.
+
+Добавляет competitors.domain и showcase_urls, бэкфиллит их из base_url,
+перепривязывает офферы к сохранённому конкуренту и удаляет дубли по домену.
+Нужна только при обновлении со старых версий.
+"""
+
 import asyncio, json
 from sqlalchemy import select, text
 from backend.database import SessionLocal, engine
@@ -5,6 +13,9 @@ from backend.models import Competitor, Offer
 from backend.services.competitor_service import domain_of
 
 async def main():
+    """
+    ALTER TABLE (идемпотентно), бэкфилл доменов/URL-ов, слияние дублей с переносом офферов.
+    """
     async with engine.begin() as conn:
         for col, typ in (("domain", "VARCHAR(200)"), ("showcase_urls", "TEXT")):
             try:

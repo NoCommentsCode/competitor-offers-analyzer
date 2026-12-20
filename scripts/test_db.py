@@ -1,4 +1,9 @@
-"""Смоук-тест БД и дедупликации: python -m scripts.test_db"""
+"""
+Смоук-тест слоя хранения без сборщика: проверяет upsert и дедупликацию.
+
+python -m scripts.test_db
+"""
+
 import asyncio
 
 from sqlalchemy import func, select
@@ -12,6 +17,10 @@ DEMO_URL = "https://demo.example/offers"
 
 
 async def main():
+    """
+    Создаёт демо-конкурента, дважды сохраняет один и тот же оффер и проверяет,
+    что второй вызов обновил существующую строку, а не создал дубль.
+    """
     await init_db()
     async with SessionLocal() as session:
         comp = await session.scalar(select(Competitor).where(Competitor.base_url == DEMO_URL))

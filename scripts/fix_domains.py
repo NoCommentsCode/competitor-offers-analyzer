@@ -1,3 +1,10 @@
+"""
+Бэкфилл доменов и слияние дублей конкурентов (устранение legacy-строк).
+
+Лечит случай, когда конкурент был создан старым кодом без domain: такие строки
+не находились поиском по домену и провоцировали конфликт уникальности base_url.
+"""
+
 import asyncio
 import json
 
@@ -9,6 +16,10 @@ from backend.services.competitor_service import domain_of
 
 
 async def main():
+    """
+    Проставляет domain/showcase_urls там, где пусто, затем сливает конкурентов с
+    одинаковым доменом, перенося офферы и объединяя списки витрин.
+    """
     async with SessionLocal() as s:
         comps = list(await s.scalars(select(Competitor)))
         fixed = 0

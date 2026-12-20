@@ -1,3 +1,11 @@
+"""
+Сохранение собранных данных в БД (слой между сборщиком и offer_service).
+
+Разделяет два источника: готовые API-офферы (маппинг уже применён) и DOM-офферы
+(нужно LLM-извлечение). Все функции уважают лимит и кооперативную остановку,
+возвращают счётчики для метрик запуска.
+"""
+
 import asyncio
 import json
 
@@ -10,6 +18,13 @@ from scraper import control
 
 
 async def save_api(url, mapped, raw, limit=0, run_key=None):
+    """
+    Сохраняет офферы, полученные из API конкурента.
+
+    Маппинг уже применён, LLM не нужна: значения точные. Режет выборку по limit,
+    проверяет флаг остановки между записями, репортит прогресс.
+    Возвращает (новых, обновлено, обработано).
+    """
     await init_db()
     pairs = list(zip(mapped, raw))
     if limit:
@@ -28,6 +43,14 @@ async def save_api(url, mapped, raw, limit=0, run_key=None):
 
 
 async def save_dom(url, cards, popups, limit=0, run_key=None):
+    """
+    Один проход по DOM-офферам: попап если есть, иначе карточка.
+
+    Строит карту попапов по card_key, берёт первые limit карточек и для каждой
+    извлекает поля через LLM (в отдельном потоке). Попапные данные сохраняются с
+    match_name=card_key — обогащают существующую строку, а не создают дубль.
+    Каждый оффер считается один раз. Возвращает (новых, обновлено, ошибок, обработано).
+    """
     await init_db()
     pmap = {r["card_key"]: r["popup_html"] for r in (popups or []) if r.get("popup_html")}
     subset = cards[:limit] if limit else cards
@@ -53,6 +76,9 @@ async def save_dom(url, cards, popups, limit=0, run_key=None):
 
 
 async def save_cards(url, cards, limit=0):
+    """
+    Legacy-путь CLI: LLM-извлечение только по карточкам (без попапов).
+    """
     await init_db()
     new = upd = fail = 0
     subset = cards[:limit] if limit else cards
@@ -68,6 +94,9 @@ async def save_cards(url, cards, limit=0):
 
 
 async def save_popups(url, popups, limit=0):
+    """
+    Legacy-путь CLI: LLM-извлечение только по захваченным попапам.
+    """
     await init_db()
     new = upd = fail = 0
     subset = [r for r in popups if r["popup_html"]]

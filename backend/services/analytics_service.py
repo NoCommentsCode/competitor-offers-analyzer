@@ -1,4 +1,11 @@
-"""Сравнение своей витрины (dealsy) с конкурентами: брендо-зависимый матчинг + LLM-судья + алерты."""
+"""
+Аналитика «чего нет у нас» и мониторинг качества сбора.
+
+Сравнение с нашей витриной двухуровневое: точное совпадение erid, затем
+брендо-зависимая детерминированная близость (matching). Для интерактивного
+поиска «≈ наш» дополнительно вызывается LLM-судья, а вердикт кэшируется.
+"""
+
 import hashlib
 from datetime import datetime, timezone
 
@@ -9,10 +16,17 @@ from backend.config import settings
 from backend.models import Competitor, MatchCache, Offer, ScrapeRun
 from backend.services import matching
 
+"""
+Порог детерминированной близости, выше которого оффер считается покрытым нашим.
+"""
 MATCH_THRESHOLD = 0.70
 
 
 async def get_own_competitor(session: AsyncSession, own_id: int | None = None) -> Competitor | None:
+    """
+    Определяет нашу витрину: по явному own_id, иначе по settings.own_domain
+    или вхождению 'dealsy' в URL. Мягко удалённые исключаются.
+    """
     if own_id:
         return await session.get(Competitor, own_id)
     for c in await session.scalars(select(Competitor)):
@@ -22,11 +36,21 @@ async def get_own_competitor(session: AsyncSession, own_id: int | None = None) -
 
 
 async def _own_offers(session: AsyncSession, own: Competitor) -> list[Offer]:
+    """
+    Активные неудалённые офферы нашей витрины — база для сравнения.
+    """
     return list(await session.scalars(select(Offer).where(
         Offer.competitor_id == own.id, Offer.is_active == True, Offer.is_deleted == False)))
 
 
 def _signature(target: Offer, own_offers: list[Offer]) -> str:
+    """
+    Сигнатура входа для кэша LLM-вердикта.
+
+    sha256 от ключевых полей целевого оффера + размера нашего каталога + максимальной
+    last_seen_at. Меняется при правке оффера или обновлении нашей витрины —
+    кэш автоматически инвалидируется.
+    """
     last = max((o.last_seen_at.isoformat() if o.last_seen_at else '') for o in own_offers) if own_offers else ''
     key = '|'.join([target.offer_name or '', target.partner_name or '', target.erid or '',
                     target.advertiser_inn or '', str(len(own_offers)), last])
@@ -35,6 +59,14 @@ def _signature(target: Offer, own_offers: list[Offer]) -> str:
 
 async def missing_offers(session: AsyncSession, competitor_id: int | None = None,
                          own_id: int | None = None, threshold: float = MATCH_THRESHOLD) -> dict:
+    """
+    Возвращает {competitor_id: [офферы, которых нет у нас]}.
+
+    Совпадение erid сразу исключает оффер из «отсутствующих». Иначе считается
+    лучшая детерминированная близость к нашему каталогу; при score >= threshold
+    оффер считается покрытым. Брендовый гейт внутри matching не даёт покрыть
+    оффер другого бренда похожей формулировкой.
+    """
     own = await get_own_competitor(session, own_id)
     if own is None:
         return {'error': 'Своя витрина (dealsy) не найдена в БД'}
@@ -59,6 +91,11 @@ async def missing_offers(session: AsyncSession, competitor_id: int | None = None
 
 
 async def summary(session: AsyncSession, own_id: int | None = None, threshold: float = MATCH_THRESHOLD) -> list[dict]:
+    """
+    Сводка по конкурентам: всего офферов и сколько отсутствует у нас.
+
+    Наша витрина (по домену) исключается из списка конкурентов.
+    """
     own = await get_own_competitor(session, own_id)
     by = await missing_offers(session, None, own_id, threshold)
     if isinstance(by, dict) and 'error' in by:
@@ -74,7 +111,16 @@ async def summary(session: AsyncSession, own_id: int | None = None, threshold: f
 
 
 async def closest_own(session: AsyncSession, offer_id: int, own_id: int | None = None, force: bool = False):
-    """Кандидаты детерминированно → LLM-судья → кэш. Возвращает вердикт, причину и альтернативы."""
+    """
+    Ищет наш оффер, наиболее похожий на оффер конкурента, с LLM-верификацией.
+
+    Порядок: кэш по сигнатуре (если не force) → детерминированный топ-5 кандидатов
+    (score > 0.12) → шорткат при совпадении erid → LLM-судья (matcher.judge_match).
+    При недоступной LLM — откат к детерминированной оценке с вердиктом unverified.
+    Вердикт «different» означает, что похожего нашего нет (offer=None).
+    Результат пишется в MatchCache. Возвращает offer/score/verdict/reason/
+    confidence/candidates/cached.
+    """
     target = await session.get(Offer, offer_id)
     own = await get_own_competitor(session, own_id)
     if target is None or own is None:
@@ -136,7 +182,14 @@ async def closest_own(session: AsyncSession, offer_id: int, own_id: int | None =
 
 
 async def alerts(session: AsyncSession) -> list[dict]:
-    """Сигналы о поломках: резкое падение извлечения, упавший/отсутствующий/устаревший сбор."""
+    """
+    Формирует сигналы о проблемах со сбором по каждому конкуренту.
+
+    never — запусков не было; failed — последний запуск упал;
+    drop — извлечено на ≥40% меньше, чем в предыдущем успешном запуске;
+    stale — последний успешный сбор был более 7 дней назад.
+    Наша витрина и удалённые конкуренты исключаются.
+    """
     now = datetime.now(timezone.utc)
     own = await get_own_competitor(session)
     out = []

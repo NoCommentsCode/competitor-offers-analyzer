@@ -1,3 +1,12 @@
+"""
+Управление запусками сборщика: старт фоновой задачи, история, остановка,
+живой прогресс.
+
+Сбор не блокирует HTTP-запрос: роутер создаёт запись запуска, переводит её в
+running и кладёт execute_run в BackgroundTasks. Прогресс и остановка живут
+в памяти процесса (scraper.control), поэтому сервер должен работать в один worker.
+"""
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +25,13 @@ async def start_scraping(competitor_id: int, background: BackgroundTasks,
                          popups: bool = False, llm: bool = False, limit: int = 0,
                          remap: bool = False, headed: bool = False,
                          session: AsyncSession = Depends(get_session)):
+    """
+    Запускает сбор витрины конкурента в фоне.
+
+    Параметры: popups (обход попапов), llm (извлечение карточек), limit (максимум
+    офферов за запуск), remap (пересобрать LLM-маппинг API), headed (видимый браузер).
+    Guard: если у конкурента уже есть запуск в статусе running — 409.
+    """
     comp = await competitor_service.get_competitor(session, competitor_id)
     if comp is None:
         raise HTTPException(404, "Конкурент не найден")
@@ -34,11 +50,20 @@ async def start_scraping(competitor_id: int, background: BackgroundTasks,
 @router.get("/runs", response_model=list[ScrapeRunRead])
 async def list_runs(competitor_id: int | None = None, limit: int = 20,
                     session: AsyncSession = Depends(get_session)):
+    """
+    История запусков (по всем или по конкретному конкуренту), новые первыми.
+    """
     return await scraping_service.list_runs(session, competitor_id=competitor_id, limit=limit)
 
 
 @router.post("/runs/{run_id}/stop")
 async def stop_run(run_id: int, session: AsyncSession = Depends(get_session)):
+    """
+    Просит кооперативную остановку активного запуска.
+
+    Ставит флаг в scraper.control; сборщик проверяет его между шагами и корректно
+    завершается, сохраняя уже собранное (итоговый статус — stopped).
+    """
     run = await session.get(ScrapeRun, run_id)
     if run is None:
         raise HTTPException(404, "Запуск не найден")
@@ -49,6 +74,12 @@ async def stop_run(run_id: int, session: AsyncSession = Depends(get_session)):
 
 @router.get("/runs/{run_id}/progress")
 async def run_progress(run_id: int, session: AsyncSession = Depends(get_session)):
+    """
+    Живой прогресс запуска: stage, done, total, detail.
+
+    Читается из памяти (control.get); если запуск уже завершён — отдаёт данные
+    из строки ScrapeRun, чтобы фронт не получал 404 после финиша.
+    """
     p = control.get(str(run_id))
     if p:
         return p
